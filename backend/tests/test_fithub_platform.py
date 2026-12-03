@@ -15,9 +15,12 @@ if _BACKEND_DIR not in sys.path:
 
 _DB_FD, _DB_PATH = tempfile.mkstemp(prefix="fithub_test_", suffix=".db")
 os.close(_DB_FD)
+os.environ["FITHUB_ENV"] = "test"
+os.environ["FITHUB_ALLOW_DEMO_PROFILES"] = "false"
 os.environ["FITHUB_DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 os.environ.setdefault("FITHUB_JWT_SECRET", "fithub-test-secret-key-at-least-32-bytes!")
 
+from app.config import Settings, get_settings
 from app.main import app
 
 
@@ -35,8 +38,19 @@ def _auth_header(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+_SEEDED_EMAILS = {
+    "demo-aarav": "aarav@fithub.fit",
+    "demo-maya": "maya@fithub.fit",
+    "demo-liam": "liam@fithub.fit",
+    "demo-jordan": "jordan@fithub.fit",
+    "demo-creator": "studio@fithub.fit",
+    "demo-gym-owner": "owner@ironpulse.gym",
+}
+
+
 def _demo_token(client: TestClient, uid: str) -> str:
-    r = client.post(f"/api/v1/auth/demo-login/{uid}")
+    email = _SEEDED_EMAILS[uid]
+    r = client.post("/api/v1/auth/login", json={"email": email, "password": "fithub123"})
     assert r.status_code == 200, r.text
     return r.json()["access_token"]
 
@@ -544,6 +558,51 @@ def test_custom_account_register_case_insensitive_login_and_me(client: TestClien
     dash = client.get("/api/v1/dashboard", headers=_auth_header(ltok))
     assert dash.status_code == 200
     assert dash.json()["user"]["email"] == "harshad.user@fithub.in"
+
+
+def test_demo_auth_defaults_disabled_and_rejected_in_production(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    # 1. Default config disables demo mode
+    monkeypatch.delenv("FITHUB_ALLOW_DEMO_PROFILES", raising=False)
+    monkeypatch.delenv("FITHUB_ENV", raising=False)
+    default_cfg = Settings()
+    assert default_cfg.app_env == "development"
+    assert default_cfg.allow_demo_profiles is False
+    assert default_cfg.is_demo_allowed is False
+
+    # 2. Production and staging reject demo mode at config validation time
+    for env_name in ("production", "prod", "staging"):
+        with pytest.raises(ValueError):
+            Settings(app_env=env_name, allow_demo_profiles=True)
+
+    # 3. With demo mode disabled, demo endpoints return 404
+    monkeypatch.setenv("FITHUB_ENV", "test")
+    monkeypatch.setenv("FITHUB_ALLOW_DEMO_PROFILES", "false")
+    get_settings.cache_clear()
+    try:
+        assert client.get("/api/v1/auth/demo-profiles").status_code == 404
+        assert client.post("/api/v1/auth/demo-login/demo-aarav").status_code == 404
+
+        # 4. Non-demo user cannot be impersonated even if demo mode is explicitly opted into in development
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"email": f"real_{uuid.uuid4().hex[:8]}@fithub.in", "password": "Password123!", "full_name": "Real User"},
+        )
+        assert reg.status_code == 201
+        real_id = reg.json()["user"]["id"]
+
+        monkeypatch.setenv("FITHUB_ENV", "development")
+        monkeypatch.setenv("FITHUB_ALLOW_DEMO_PROFILES", "true")
+        get_settings.cache_clear()
+
+        dp = client.get("/api/v1/auth/demo-profiles")
+        assert dp.status_code == 200
+        assert any(p["id"] == "demo-aarav" for p in dp.json()["profiles"])
+        assert client.post("/api/v1/auth/demo-login/demo-aarav").status_code == 200
+        assert client.post(f"/api/v1/auth/demo-login/{real_id}").status_code == 404
+    finally:
+        monkeypatch.setenv("FITHUB_ENV", "test")
+        monkeypatch.setenv("FITHUB_ALLOW_DEMO_PROFILES", "false")
+        get_settings.cache_clear()
 
 
 

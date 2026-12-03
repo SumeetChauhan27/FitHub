@@ -10,31 +10,36 @@ import {
   Modal,
 } from "react-native";
 import { COLORS } from "../theme/tokens";
-import { apiRequest, getStoredToken, setStoredToken } from "../services/api";
+import { ApiError, apiRequest, getStoredToken, setStoredToken } from "../services/api";
 import { MuscleRecoverySvg } from "../components/MuscleRecoverySvg";
 import { CalorieMacroRingSvg } from "../components/CalorieMacroRingSvg";
 
 type TabId = "today" | "train" | "diet" | "coach" | "tribe";
 type TrainSec = "heavy_weight" | "yoga" | "cardio_hiit" | "bodyweight_mobility";
-
-const OFFLINE_FALLBACK = {
-  user: { full_name: "FitHub Athlete", subscription_tier: "free", grow_coins: 240, current_streak_days: 5 },
-  profile: { country_code: "IN", diet_preference: "veg", body_type: "mesomorph", gender: "male", fitness_level: "beginner", weight_kg: 72, height_cm: 174 },
-  calorie_balance: { goal_kcal: 2100, food_kcal: 650, exercise_kcal: 240, remaining_kcal: 1690 },
-  muscle_recovery: { Chest: 96, Back: 92, Quads: 85, Hamstrings: 88, Shoulders: 94, Glutes: 90, Arms: 97, Core: 95 },
-};
+type AuthState = "loading" | "unauthenticated" | "authenticated";
+type AuthMode = "login" | "register";
 
 export const FitHubApp: React.FC = () => {
+  const [authState, setAuthState] = useState<AuthState>("loading");
+  const [authMode, setAuthMode] = useState<AuthMode>("login");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authFullName, setAuthFullName] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [devDemoProfiles, setDevDemoProfiles] = useState<any[]>([]);
+  const [loadError, setLoadError] = useState("");
+
   const [tab, setTab] = useState<TabId>("today");
   const [trainSec, setTrainSec] = useState<TrainSec>("heavy_weight");
-  const [dash, setDash] = useState<any>(OFFLINE_FALLBACK);
+  const [dash, setDash] = useState<any>(null);
   const [plan, setPlan] = useState<any>(null);
   const [dietPlan, setDietPlan] = useState<any>(null);
   const [country, setCountry] = useState("IN");
   const [dietType, setDietType] = useState("veg");
   const [bodyType, setBodyType] = useState("mesomorph");
-  const [weightInput, setWeightInput] = useState("72");
-  const [heightInput, setHeightInput] = useState("174");
+  const [weightInput, setWeightInput] = useState("70");
+  const [heightInput, setHeightInput] = useState("170");
   const [messages, setMessages] = useState<any[]>([]);
   const [coachInput, setCoachInput] = useState("");
   const [paywallVisible, setPaywallVisible] = useState(false);
@@ -49,17 +54,117 @@ export const FitHubApp: React.FC = () => {
   const [gymSponsorship, setGymSponsorship] = useState<any>(null);
   const [notice, setNotice] = useState("");
 
-  async function bootstrap() {
-    try {
-      const tok = await getStoredToken();
-      if (!tok) {
-        const res = await apiRequest("/api/v1/auth/demo-login/demo-aarav", { method: "POST" });
-        await setStoredToken(res.access_token);
-      }
-      await refreshAll();
-    } catch {
-      setNotice("Offline Preview Mode (start FastAPI backend to sync live)");
+  async function loadDevDemoProfilesIfEnabled() {
+    if (typeof __DEV__ === "undefined" || !__DEV__) {
+      setDevDemoProfiles([]);
+      return;
     }
+    try {
+      const dp = await apiRequest("/api/v1/auth/demo-profiles");
+      setDevDemoProfiles(dp?.profiles || []);
+    } catch {
+      setDevDemoProfiles([]);
+    }
+  }
+
+  async function bootstrap() {
+    setAuthState("loading");
+    setLoadError("");
+    const tok = await getStoredToken();
+    if (!tok) {
+      setDash(null);
+      setAuthState("unauthenticated");
+      await loadDevDemoProfilesIfEnabled();
+      return;
+    }
+    try {
+      await refreshAll();
+      setAuthState("authenticated");
+    } catch (e: any) {
+      if (e instanceof ApiError && e.status === 401) {
+        await setStoredToken("");
+        setDash(null);
+        setAuthError("Session expired. Please sign in again.");
+        setAuthState("unauthenticated");
+        await loadDevDemoProfilesIfEnabled();
+      } else {
+        setLoadError(e?.message || "Could not connect to FitHub server.");
+        setAuthState("authenticated");
+      }
+    }
+  }
+
+  async function submitAuth() {
+    setAuthError("");
+    const emailTrim = authEmail.trim().toLowerCase();
+    if (emailTrim.length < 3) {
+      setAuthError("Enter a valid email address.");
+      return;
+    }
+    if (authPassword.length < 6) {
+      setAuthError("Password must be at least 6 characters.");
+      return;
+    }
+    if (authMode === "register" && authFullName.trim().length < 2) {
+      setAuthError("Enter your full name (at least 2 characters).");
+      return;
+    }
+    try {
+      setAuthBusy(true);
+      const path = authMode === "login" ? "/api/v1/auth/login" : "/api/v1/auth/register";
+      const body =
+        authMode === "login"
+          ? { email: emailTrim, password: authPassword }
+          : {
+              email: emailTrim,
+              password: authPassword,
+              full_name: authFullName.trim(),
+              country_code: country,
+              diet_preference: dietType,
+              body_type: bodyType,
+              weight_kg: parseFloat(weightInput) || 70,
+              height_cm: parseFloat(heightInput) || 170,
+            };
+      const res = await apiRequest(path, { method: "POST", body: JSON.stringify(body) });
+      await setStoredToken(res.access_token);
+      setAuthPassword("");
+      await refreshAll();
+      setAuthState("authenticated");
+    } catch (e: any) {
+      setAuthError(e?.message || "Authentication failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signInDevDemo(userId: string) {
+    if (typeof __DEV__ === "undefined" || !__DEV__) return;
+    try {
+      setAuthBusy(true);
+      setAuthError("");
+      const res = await apiRequest(`/api/v1/auth/demo-login/${encodeURIComponent(userId)}`, { method: "POST" });
+      await setStoredToken(res.access_token);
+      await refreshAll();
+      setAuthState("authenticated");
+    } catch (e: any) {
+      setAuthError(e?.message || "Dev demo sign-in failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function signOut() {
+    await setStoredToken("");
+    setDash(null);
+    setPlan(null);
+    setDietPlan(null);
+    setMessages([]);
+    setGymSponsorship(null);
+    setNotice("");
+    setLoadError("");
+    setAuthError("");
+    setAuthState("unauthenticated");
+    await loadDevDemoProfilesIfEnabled();
   }
 
   async function refreshAll(secOverride?: TrainSec) {
@@ -209,6 +314,136 @@ export const FitHubApp: React.FC = () => {
       setMessages((prev) => [...prev, { sender: "coach", message: e.message }]);
       if (e.message.toLowerCase().includes("upgrade")) openUpgrade("Unlimited AI Personal Coach");
     }
+  }
+
+  if (authState === "loading") {
+    return (
+      <SafeAreaView style={[styles.root, { justifyContent: "center", alignItems: "center", padding: 24 }]}>
+        <Text style={styles.brand}>FitHub</Text>
+        <Text style={[styles.muted, { marginTop: 8 }]}>Checking session...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (authState === "unauthenticated") {
+    return (
+      <SafeAreaView style={styles.root}>
+        <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: 28 }]}>
+          <Text style={[styles.brand, { fontSize: 26 }]}>FitHub</Text>
+          <Text style={styles.muted}>Your everyday AI-powered fitness companion</Text>
+
+          <View style={[styles.card, { gap: 10, marginTop: 8 }]}>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => {
+                  setAuthMode("login");
+                  setAuthError("");
+                }}
+                style={[styles.chip, authMode === "login" && styles.chipActive]}
+              >
+                <Text style={{ color: authMode === "login" ? "#032219" : COLORS.text, fontWeight: "700" }}>Sign In</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setAuthMode("register");
+                  setAuthError("");
+                }}
+                style={[styles.chip, authMode === "register" && styles.chipActive]}
+              >
+                <Text style={{ color: authMode === "register" ? "#032219" : COLORS.text, fontWeight: "700" }}>Create Account</Text>
+              </TouchableOpacity>
+            </View>
+
+            {!!authError && <Text style={{ color: COLORS.rose, fontSize: 12 }}>{authError}</Text>}
+
+            {authMode === "register" && (
+              <TextInput
+                value={authFullName}
+                onChangeText={setAuthFullName}
+                placeholder="Full Name"
+                placeholderTextColor={COLORS.muted}
+                style={[styles.input, { flex: 0 }]}
+              />
+            )}
+
+            <TextInput
+              value={authEmail}
+              onChangeText={setAuthEmail}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              placeholder="Email address"
+              placeholderTextColor={COLORS.muted}
+              style={[styles.input, { flex: 0 }]}
+            />
+            <TextInput
+              value={authPassword}
+              onChangeText={setAuthPassword}
+              secureTextEntry
+              placeholder="Password (min 6 chars)"
+              placeholderTextColor={COLORS.muted}
+              style={[styles.input, { flex: 0 }]}
+            />
+
+            {authMode === "register" && (
+              <View style={{ gap: 8 }}>
+                <Text style={styles.muted}>Diet Preference & Country</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {["IN", "US", "GB", "AE", "JP"].map((c) => (
+                    <TouchableOpacity key={c} onPress={() => setCountry(c)} style={[styles.chip, country === c && styles.chipActive]}>
+                      <Text style={{ color: country === c ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 11 }}>{c}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {["veg", "non_veg", "vegan", "eggetarian", "pescatarian"].map((dt) => (
+                    <TouchableOpacity key={dt} onPress={() => setDietType(dt)} style={[styles.chip, dietType === dt && styles.chipActive]}>
+                      <Text style={{ color: dietType === dt ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 11 }}>{dt.toUpperCase()}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <TextInput value={weightInput} onChangeText={setWeightInput} keyboardType="numeric" placeholder="Weight kg" placeholderTextColor={COLORS.muted} style={styles.input} />
+                  <TextInput value={heightInput} onChangeText={setHeightInput} keyboardType="numeric" placeholder="Height cm" placeholderTextColor={COLORS.muted} style={styles.input} />
+                </View>
+              </View>
+            )}
+
+            <TouchableOpacity style={[styles.btn, { alignItems: "center", opacity: authBusy ? 0.6 : 1 }]} disabled={authBusy} onPress={submitAuth}>
+              <Text style={{ color: "#032219", fontWeight: "800" }}>
+                {authBusy ? "Please wait..." : authMode === "login" ? "Sign In" : "Create Free Account"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {typeof __DEV__ !== "undefined" && __DEV__ && devDemoProfiles.length > 0 && (
+            <View style={[styles.card, { gap: 8 }]}>
+              <Text style={styles.title}>Dev Only: Demo Accounts</Text>
+              <Text style={styles.muted}>Visible only in local development when FITHUB_ALLOW_DEMO_PROFILES=true.</Text>
+              {devDemoProfiles.slice(0, 3).map((dp) => (
+                <TouchableOpacity key={dp.id} style={[styles.chip, { paddingVertical: 10 }]} disabled={authBusy} onPress={() => signInDevDemo(dp.id)}>
+                  <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 12 }}>{dp.full_name}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (!dash) {
+    return (
+      <SafeAreaView style={[styles.root, { justifyContent: "center", alignItems: "center", padding: 24, gap: 12 }]}>
+        <Text style={styles.brand}>FitHub</Text>
+        <Text style={{ color: COLORS.rose, textAlign: "center" }}>{loadError || "Unable to load your FitHub profile."}</Text>
+        <TouchableOpacity style={styles.btn} onPress={bootstrap}>
+          <Text style={{ color: "#032219", fontWeight: "800" }}>Retry</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.chip} onPress={signOut}>
+          <Text style={{ color: COLORS.text, fontWeight: "700" }}>Sign Out</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
   }
 
   return (
@@ -391,6 +626,9 @@ export const FitHubApp: React.FC = () => {
             )}
             <TouchableOpacity style={[styles.btn, { marginTop: 12 }]} onPress={() => openUpgrade("Compare Free vs Pro AutoPay")}>
               <Text style={{ color: "#032219", fontWeight: "700" }}>FitHub Pro · ₹99/mo or ₹1,099/yr</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.chip, { marginTop: 10, alignItems: "center", paddingVertical: 10 }]} onPress={signOut}>
+              <Text style={{ color: COLORS.rose, fontWeight: "700" }}>Sign Out</Text>
             </TouchableOpacity>
           </View>
         )}

@@ -20,4 +20,10 @@ assert.ok(sql.includes("enable row level security"));
 assert.ok(sql.includes("subscription_plans"));
 assert.ok(sql.includes("muscle_recovery_states"));
 
+const appScreen = fs.readFileSync(path.join(root, "src", "screens", "FitHubApp.tsx"), "utf8");
+assert.ok(!appScreen.includes("OFFLINE_FALLBACK"), "Fake offline fallback user must not exist");
+assert.ok(!appScreen.includes("demo-login/demo-aarav"), "Hardcoded demo-aarav auto-login must not exist");
+assert.ok(appScreen.includes('"unauthenticated"'), "Unauthenticated sign-in state must exist");
+assert.ok(appScreen.includes("__DEV__"), "Any dev demo helper must be gated behind __DEV__");
+
 console.log("FitHub iOS/Android & SQL config checks passed!");

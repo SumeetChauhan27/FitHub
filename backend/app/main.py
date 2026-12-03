@@ -108,6 +108,7 @@ ASSETS_DIR = WEB_DIR / "assets"
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    get_settings()
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
@@ -535,8 +536,9 @@ def get_me(user: User = Depends(get_current_user)):
 
 @app.get("/api/v1/auth/demo-profiles")
 def demo_profiles(db: Session = Depends(get_db)):
-    if not settings.allow_demo_profiles:
-        return {"profiles": []}
+    current_settings = get_settings()
+    if not current_settings.is_demo_allowed:
+        raise HTTPException(status_code=404, detail="Demo profiles disabled")
     users = db.query(User).filter(User.id.like("demo-%")).order_by(User.id).all()
     out = []
     for u in users:
@@ -558,9 +560,10 @@ def demo_profiles(db: Session = Depends(get_db)):
 
 @app.post("/api/v1/auth/demo-login/{user_id}")
 def demo_login(user_id: str, db: Session = Depends(get_db)):
-    if not settings.allow_demo_profiles:
+    current_settings = get_settings()
+    if not current_settings.is_demo_allowed:
         raise HTTPException(status_code=404, detail="Demo switcher disabled")
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == user_id, User.id.like("demo-%")).first()
     if not user:
         raise HTTPException(status_code=404, detail="Profile not found")
     token = create_access_token(user.id, user.email, user.role)

@@ -506,19 +506,21 @@ async function api(path, opts = {}) {
 
 async function initApp() {
   try {
-    const dp = await fetch("/api/v1/auth/demo-profiles").then(r => r.json());
-    DEMO_PROFILES = dp.profiles || [];
-  } catch {}
+    const resp = await fetch("/api/v1/auth/demo-profiles");
+    if (resp.ok) {
+      const dp = await resp.json();
+      DEMO_PROFILES = dp.profiles || [];
+    } else {
+      DEMO_PROFILES = [];
+    }
+  } catch {
+    DEMO_PROFILES = [];
+  }
   if (TOKEN) {
     try { await refreshAll(); return; }
     catch { TOKEN = ""; localStorage.removeItem("fithub_jwt"); }
   }
-  if (localStorage.getItem("fithub_signed_out") === "1") {
-    openAuthModal("login");
-    return;
-  }
-  if (DEMO_PROFILES.length) await switchDemoProfile(DEMO_PROFILES[0].id);
-  else openAuthModal("login");
+  openAuthModal("login");
 }
 
 async function switchDemoProfile(userId) {
@@ -893,13 +895,15 @@ function renderMain() {
         <button class="btn-primary" onclick="openAuthModal('register')">Create New Account</button>
         <button class="btn-pro" onclick="openPaywallModal('Subscription Plans')">${isPro ? 'Manage Pro Plan' : 'Go Pro (₹99/mo)'}</button>
       </div>
+      ${DEMO_PROFILES.length ? `
       <div style="margin-top:10px;">
-        <span class="label">Quick Demo Role Switcher</span>
+        <span class="label">Quick Demo Role Switcher (Dev Only)</span>
         <select onchange="switchDemoProfile(this.value)">
           ${isCustomUser ? `<option value="" selected disabled>Personal: ${escapeHtml(u.full_name)} (${escapeHtml(u.email)}) — switch demo...</option>` : ''}
           ${DEMO_PROFILES.map(pr => `<option value="${escapeHtml(pr.id)}" ${pr.id===u.id?'selected':''}>${escapeHtml(pr.full_name)}</option>`).join("")}
         </select>
       </div>
+      ` : ""}
     </div>
 
     ${u.role === "studio_admin" ? `<div class="card" id="adminDealsBody"><div class="muted">Loading Custom B2B Gym Deals...</div></div>` : ""}
