@@ -1,0 +1,28 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fithub
+      POSTGRES_USER: fithub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-strong-password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ../sql/fithub_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    environment:
+      FITHUB_DATABASE_URL: postgresql+psycopg2://fithub:${POSTGRES_PASSWORD:-change-me-strong-password}@postgres:5432/fithub
+      FITHUB_JWT_SECRET: ${FITHUB_JWT_SECRET:-replace-with-openssl-rand-hex-32-key}
+      FITHUB_ALLOW_DEMO_PROFILES: ${FITHUB_ALLOW_DEMO_PROFILES:-false}
+    ports:
+      - "8000:8000"
+
+volumes:
+  pg_data:
