@@ -1,7 +1,7 @@
 # FitHub — Codebase Audit & Architecture Context
 
-> **Updated Date:** 2026-12-11 (Stage 0–1 Complete + Stage 2 S2-03/S2-04 + Stage 3 S3-01 FitHub Athlete Score & Weekly Digest)
-> **Repository Commit:** `70e3768` (`main...origin/main`)
+> **Updated Date:** 2026-12-12 (Reconciled to `test` baseline commit `a452290`: Stages 0–3 implementation & auto-tests; physical Android QA, live PostgreSQL migration test, and external credentials pending)
+> **Repository Commit:** `a452290` (`test...origin/test`; `main` untouched at `70e3768`)
 > **Rule:** Every path, symbol, endpoint, and behavior below was directly verified in the repository source files.
 
 ---
@@ -20,11 +20,12 @@
 | [backend/requirements.txt](file:///d:/downloads/All/december-26/fithub/backend/requirements.txt) | Python dependencies (`fastapi==0.115.6`, `uvicorn[standard]==0.32.1`, `sqlalchemy==2.0.36`, `pydantic==2.10.3`, `pyjwt==2.10.1`, `cryptography==44.0.0`, `psycopg2-binary==2.9.10`, `alembic==1.14.0`, `pytest==8.3.4`, etc.) |
 | [backend/app/config.py](file:///d:/downloads/All/december-26/fithub/backend/app/config.py) | `Settings` loaded via `os.getenv` (`app_env`, `database_url`, `jwt_secret`, `cors_origins`, `allow_demo_profiles` defaulting `false`, plus optional social OAuth client IDs) + `model_post_init` staging/production guards |
 | [backend/app/database.py](file:///d:/downloads/All/december-26/fithub/backend/app/database.py) | SQLAlchemy `engine` (with SQLite `PRAGMA foreign_keys=ON` listener), `SessionLocal`, `Base`, `get_db()` |
-| [backend/app/models.py](file:///d:/downloads/All/december-26/fithub/backend/app/models.py) | 42 SQLAlchemy ORM tables using `String(64)` primary keys (`PaymentOrder`, `PaymentWebhookEvent`, `UserOAuthIdentity`, `UserProfile`, `WorkoutPlan`, `PlannedWorkoutSession`, `WorkoutFeedbackEvent`, `PlanAdaptationEvent`, `BadgeDefinition`, `UserBadge`, `ConsistencyChallengeEnrollment`, `ConsistencyChallengeDay`, `PromotionalEntitlement`, `NotificationPreference`, `NotificationDeviceToken`, `NotificationEvent`, etc.) |
-| [backend/app/schemas.py](file:///d:/downloads/All/december-26/fithub/backend/app/schemas.py) | Pydantic v2 request schemas (including onboarding fields on `RegisterRequest` / `ProfileUpdateRequest`) |
+| [backend/app/models.py](file:///d:/downloads/All/december-26/fithub/backend/app/models.py) | 43 SQLAlchemy ORM tables using `String(64)` primary keys (`PaymentOrder`, `PaymentWebhookEvent`, `UserOAuthIdentity`, `UserProfile`, `WorkoutPlan`, `PlannedWorkoutSession`, `WorkoutFeedbackEvent`, `PlanAdaptationEvent`, `BadgeDefinition`, `UserBadge`, `ConsistencyChallengeEnrollment`, `ConsistencyChallengeDay`, `PromotionalEntitlement`, `NotificationPreference`, `NotificationDeviceToken`, `NotificationEvent`, etc.) |
+| [backend/alembic/versions/d716f86ad5e5_initial_fithub_schema.py](file:///d:/downloads/All/december-26/fithub/backend/alembic/versions/d716f86ad5e5_initial_fithub_schema.py) | Initial Alembic schema migration creating all 43 canonical tables (offline SQL & SQLite `upgrade head` tested; PostgreSQL run pending) |
+| [backend/app/schemas.py](file:///d:/downloads/All/december-26/fithub/backend/app/schemas.py) | Pydantic v2 request schemas (including onboarding fields and `allergies` on `RegisterRequest` / `ProfileUpdateRequest`) |
 | [backend/app/security.py](file:///d:/downloads/All/december-26/fithub/backend/app/security.py) | PBKDF2-SHA256 password hashing, HS256 JWT encode/decode, `get_current_user`, `require_studio_admin`, `require_platform_admin` |
-| [backend/app/seed.py](file:///d:/downloads/All/december-26/fithub/backend/app/seed.py) | `seed_fithub_if_empty()` & `ensure_exercise_catalog()`: 4 plans, 38 exercises spanning all 6 training categories, 27 foods, 6 classes, 3 human coaches, 3 challenges, 2 routines, 6 `demo-*` users, 2 B2B gym deals, 3 gym passes |
-| [backend/app/main.py](file:///d:/downloads/All/december-26/fithub/backend/app/main.py) | FastAPI app (`lifespan`, CORS, security headers, 61 route handlers across `/api/v1/*` and `/`) |
+| [backend/app/seed.py](file:///d:/downloads/All/december-26/fithub/backend/app/seed.py) | `seed_fithub_if_empty()`, `ensure_exercise_catalog()`, `ensure_food_catalog()`: 4 plans, 46 exercises spanning all 6 training categories, 38 foods, 6 classes, 3 human coaches, 3 challenges, 2 routines, 6 `demo-*` users, 2 B2B gym deals, 3 gym passes |
+| [backend/app/main.py](file:///d:/downloads/All/december-26/fithub/backend/app/main.py) | FastAPI app (`lifespan`, CORS, security headers, 84 route handlers across `/api/v1/*` and `/`) |
 | [backend/app/engines/coach_ai.py](file:///d:/downloads/All/december-26/fithub/backend/app/engines/coach_ai.py) | Rule/keyword-based AI coach reply generator (`generate_coach_reply`) |
 | [backend/app/engines/nutrition_ai.py](file:///d:/downloads/All/december-26/fithub/backend/app/engines/nutrition_ai.py) | Regional diet plan builder (`generate_personalized_diet_plan`), keyword meal analyzer (`analyze_snap_plate`), calorie equation |
 | [backend/app/engines/physiology.py](file:///d:/downloads/All/december-26/fithub/backend/app/engines/physiology.py) | Mifflin-St Jeor BMR/TDEE/macro calculator, Brzycki 1RM, live muscle recovery decay/recovery |
@@ -38,12 +39,12 @@
 | [backend/app/engines/athlete_score.py](file:///d:/downloads/All/december-26/fithub/backend/app/engines/athlete_score.py) | 90-day 5-pillar FitHub Athlete Score (FAS), tier/level progression & 7-day Weekly Training Digest (`fithub-fas-v1`) |
 | [backend/tests/test_fithub_platform.py](file:///d:/downloads/All/december-26/fithub/backend/tests/test_fithub_platform.py) | 26 `TestClient` integration tests covering Stage 0–3 (`S0`, `S1-02`, `S2-03`/`S2-04`, `S3-01`) + Alembic, OAuth, Weight Training & billing security |
 | [backend/web/index.html](file:///d:/downloads/All/december-26/fithub/backend/web/index.html) | Interactive single-file web preview & companion studio served at `/` |
-| [mobile-app/package.json](file:///d:/downloads/All/december-26/fithub/mobile-app/package.json) | Expo `^58.1.1`, React Native `0.88.1`, React `19.3.0`, AsyncStorage `2.2.0`, `react-native-safe-area-context`, `react-native-svg` `15.16.0`, TypeScript `~6.0.3` (upgraded from SDK 53 for Expo Go SDK 58 compatibility) |
-| [mobile-app/app.json](file:///d:/downloads/All/december-26/fithub/mobile-app/app.json) | App ID `com.fithub.app`, scheme `fithub`, dark mode, `ACCESS_FINE_LOCATION` + `ACTIVITY_RECOGNITION` |
+| [mobile-app/package.json](file:///d:/downloads/All/december-26/fithub/mobile-app/package.json) | Expo `~58.1.3`, React Native `0.88.2`, React `19.3.0`, AsyncStorage `2.2.0`, `expo-secure-store ~58.0.4`, `react-native-safe-area-context`, `react-native-svg` `15.16.0`, TypeScript `~6.0.3` |
+| [mobile-app/app.json](file:///d:/downloads/All/december-26/fithub/mobile-app/app.json) | App ID `com.fithub.app`, scheme `fithub`, dark mode, `android.permissions: []` (`usesAppleSignIn: true`) |
 | [mobile-app/eas.json](file:///d:/downloads/All/december-26/fithub/mobile-app/eas.json) | EAS profiles (`development`, `preview` APK, `production` app-bundle) |
 | [mobile-app/App.tsx](file:///d:/downloads/All/december-26/fithub/mobile-app/App.tsx) | Root entry wrapping `FitHubApp` in `SafeAreaProvider` |
-| [mobile-app/src/services/api.ts](file:///d:/downloads/All/december-26/fithub/mobile-app/src/services/api.ts) | `AsyncStorage` token helpers + `fetch` wrapper (`EXPO_PUBLIC_API_URL` or `http://127.0.0.1:8000`) |
-| [mobile-app/src/screens/OnboardingFlow.tsx](file:///d:/downloads/All/december-26/fithub/mobile-app/src/screens/OnboardingFlow.tsx) | 3-slide welcome carousel, privacy consent, 12-step guided onboarding (searchable 250-country dropdown, grouped searchable diet dropdown), AI plan curve, unified 6-category multi-select Journey screen, reminders & signup |
+| [mobile-app/src/services/api.ts](file:///d:/downloads/All/december-26/fithub/mobile-app/src/services/api.ts) | `expo-secure-store` (native) + `AsyncStorage` (web) token helpers, `resolveApiConfig()`, release localhost block & 15s `AbortController` `fetch` wrapper |
+| [mobile-app/src/screens/OnboardingFlow.tsx](file:///d:/downloads/All/december-26/fithub/mobile-app/src/screens/OnboardingFlow.tsx) | 3-slide welcome carousel, privacy consent, 11-step guided onboarding (searchable 250-country dropdown, grouped searchable diet dropdown, Weight-Training-only 6-category view, reminders & signup; Slide 11 Equipment/Schedule/Safety relocated to `WeightTrainingSettingsModal`) |
 | [mobile-app/src/screens/FitHubApp.tsx](file:///d:/downloads/All/december-26/fithub/mobile-app/src/screens/FitHubApp.tsx) | 5-tab UI (`today`, `train`, `diet`, `coach`, `profile`), searchable country & diet dropdowns, 6-category training type generator, read-only baseline without padlock icons, `Edit Height` modal, 5-category badges, 90-day challenge & notifications inbox |
 | [mobile-app/src/data/countries.ts](file:///d:/downloads/All/december-26/fithub/mobile-app/src/data/countries.ts) | 250-entry ISO 3166-1 alpha-2 country catalog (`i18n-iso-countries`), alias search & legacy region fallback |
 | [mobile-app/src/data/diets.ts](file:///d:/downloads/All/december-26/fithub/mobile-app/src/data/diets.ts) | Organized 21-option diet catalog (`Other / Custom`, `Prefer not to say`, allergen separation) |
@@ -62,9 +63,9 @@
 | [mobile-app/tests/notifications.test.mjs](file:///d:/downloads/All/december-26/fithub/mobile-app/tests/notifications.test.mjs) | Node unit tests for notification quiet hours, opt-outs, rest days, privacy redaction, and deep links |
 | [mobile-app/tests/units.test.mjs](file:///d:/downloads/All/december-26/fithub/mobile-app/tests/units.test.mjs) | Unit conversion accuracy, rounding carry (`5'12"` prevention), and validation tests |
 | [mobile-app/tests/mobile_config.test.mjs](file:///d:/downloads/All/december-26/fithub/mobile-app/tests/mobile_config.test.mjs) | Node assertions on `app.json`, `eas.json`, `sql/fithub_schema.sql`, `FitHubApp.tsx`, and `OnboardingFlow.tsx` |
-| [sql/fithub_schema.sql](file:///d:/downloads/All/december-26/fithub/sql/fithub_schema.sql) | Standalone PostgreSQL/Supabase DDL with `uuid` PKs and RLS enabled (no policies) |
+| [sql/fithub_schema.sql](file:///d:/downloads/All/december-26/fithub/sql/fithub_schema.sql) | Legacy/deprecated PostgreSQL/Supabase DDL (`uuid` PKs + RLS enabled with 0 policies; detached from `docker-compose.yml` in S0-05) |
 | [deploy/Dockerfile](file:///d:/downloads/All/december-26/fithub/deploy/Dockerfile) | Python 3.12-slim container running `uvicorn app.main:app --host 0.0.0.0 --port 8000` |
-| [deploy/docker-compose.yml](file:///d:/downloads/All/december-26/fithub/deploy/docker-compose.yml) | Postgres 16 + API service; mounts `sql/fithub_schema.sql` into `/docker-entrypoint-initdb.d/` |
+| [deploy/docker-compose.yml](file:///d:/downloads/All/december-26/fithub/deploy/docker-compose.yml) | Postgres 16 + API service running `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000` |
 | [deploy/.env.example](file:///d:/downloads/All/december-26/fithub/deploy/.env.example) | Placeholder environment variables for Postgres, JWT, demo flag, and Razorpay |
 
 ---
@@ -79,78 +80,72 @@
   - `FITHUB_JWT_SECRET` uses the dev fallback only in `development`/`test`; `staging`/`production` reject missing, default, placeholder (`replace-with-*`, `change-me*`), short (`< 32` chars), or low-entropy (`< 8` unique chars) secrets.
   - `FITHUB_CORS_ORIGINS` defaults to local dev origins (`localhost:8000`, `127.0.0.1:8000`, `localhost:8081`, `127.0.0.1:8081`, `localhost:19006`) in `development`/`test` and `[]` (native mobile-only) in `staging`/`production`. Wildcard `*` is rejected in `staging`/`production`, and `production` requires `https://` origins. `configure_cors_and_security()` sets explicit methods/headers and conditional HSTS on HTTPS production requests.
 - **Mobile (`mobile-app/src/screens/FitHubApp.tsx` & `src/services/api.ts`):**
-  - `bootstrap()` checks `AsyncStorage` key `fithub_mobile_token`. When missing (or after 401), it enters `"unauthenticated"` and renders the Sign In / Create Account screen (no auto demo login; dev demo accounts only appear in `__DEV__` when backend explicitly opts into `FITHUB_ALLOW_DEMO_PROFILES=true`).
-  - `API_BASE` defaults to `"http://127.0.0.1:8000"` when `EXPO_PUBLIC_API_URL` is unset (pending S0-04). `apiRequest` throws `ApiError` with status and clears the stored token on HTTP 401 outside `/api/v1/auth/*`.
+  - `bootstrap()` checks `getStoredToken()` (`expo-secure-store` on native, `AsyncStorage` on web with seamless migration). When missing (or after 401), it enters `"unauthenticated"` and renders Onboarding / Sign In (no auto demo login; dev demo accounts only appear in `__DEV__` when backend explicitly opts into `FITHUB_ALLOW_DEMO_PROFILES=true`).
+  - `resolveApiConfig()` blocks empty, `127.0.0.1`, `localhost`, and `your_pc_ip` URLs in release (`!__DEV__`) builds, infers Metro LAN host in dev, enforces a 15s `AbortController` timeout, and normalizes `error.message` & `detail` responses.
 
 ### 2.2 Authentication & Roles
-- Roles in `models.py`: `member`, `coach`, `gym_owner`, `studio_admin`.
-- Implemented auth endpoints: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `GET /api/v1/auth/demo-profiles` (404 unless `is_demo_allowed`), `POST /api/v1/auth/demo-login/{user_id}` (404 unless `is_demo_allowed` and `demo-%` user ID), `DELETE /api/v1/account?confirm=DELETE`.
-- `mobile-app` implements a full multi-step onboarding flow (`OnboardingFlow.tsx`), Sign In, Sign Out, and Profile editing (`FitHubApp.tsx`); permanent baseline fields (`gender`, `biological_sex_ref`, `body_type`) remain locked after onboarding on both UI (clean read-only cards without padlock icons) and backend (`PATCH /api/v1/profile`, `POST /api/v1/diet/plan`), while `height_cm` (via explicit confirmation modal), `age`, `weight_kg`, `target_weight_kg`, `primary_goal`, `fitness_level`, `diet_preference`, `workout_days_per_week`, and `reminders_enabled` remain editable. Account deletion UI, Google Sign-In, and Phone OTP remain pending.
+- Roles in `models.py`: `member`, `coach`, `gym_owner`, `studio_admin` (`platform_admin` check used for paid `/subscriptions/switch`).
+- Implemented auth/account endpoints: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `GET /api/v1/auth/oauth/providers`, `POST /api/v1/auth/oauth/login` (fail-closed without provider config), `GET /api/v1/auth/demo-profiles`, `POST /api/v1/auth/demo-login/{user_id}`, `GET /api/v1/account/export` (DPDP JSON export), `DELETE /api/v1/account?confirm=DELETE`.
+- `mobile-app` implements 11-step onboarding (`OnboardingFlow.tsx`), Sign In, Social OAuth buttons (`SocialAuthButtons.tsx` — awaiting live credentials), Profile editing (`FitHubApp.tsx`), Weight Training settings (`WeightTrainingSettingsModal.tsx`), DPDP JSON Export modal, and Delete Account confirmation UI. Permanent baseline fields (`gender`, `biological_sex_ref`, `body_type`) stay locked post-onboarding on UI and backend (`PATCH /api/v1/profile`, `POST /api/v1/diet/plan`). Phone + SMS OTP remains unimplemented (`BLOCKED`).
 
-### 2.3 Database & Schema Drift
-- `backend/app/database.py` connects to SQLite (`sqlite:///./fithub.db`) by default without executing `PRAGMA foreign_keys=ON`, so `ondelete="CASCADE"` on `User` children is not enforced by SQLite during `DELETE /api/v1/account`.
-- **Critical schema drift:** `sql/fithub_schema.sql` defines `uuid` primary/foreign keys (`default gen_random_uuid()`), whereas `backend/app/models.py` defines `String(64)` PKs (`usr-*`, `demo-*`, `gym-*`, `gp-*`). Running `seed_fithub_if_empty` against a Postgres database initialized from `sql/fithub_schema.sql` (as configured in `deploy/docker-compose.yml`) will fail on UUID type mismatches.
-- `sql/fithub_schema.sql` enables Row Level Security (`enable row level security`) on 20 tables (lines 383–402) without defining any RLS policies.
-- No Alembic migrations exist.
+### 2.3 Database & Migrations (`S0-05` Partial)
+- `backend/app/database.py` registers a SQLAlchemy `connect` event executing `PRAGMA foreign_keys=ON` for SQLite connections so `DELETE /api/v1/account` cascades cleanly.
+- Canonical ORM schema (`backend/app/models.py`, 43 tables with `String(64)` PKs) is paired with Alembic baseline `backend/alembic/versions/d716f86ad5e5_initial_fithub_schema.py` (verified via offline SQL & SQLite `alembic upgrade head` test in pytest).
+- `sql/fithub_schema.sql` (`uuid` PKs + empty RLS on 20 tables) is marked **DEPRECATED REFERENCE ONLY** and removed from `deploy/docker-compose.yml` mounting.
+- **Pending:** Executing `alembic upgrade head`, app startup, and downgrade validation against a real disposable PostgreSQL container.
 
 ### 2.4 AI & Nutrition Engines
-- **Coach (`backend/app/engines/coach_ai.py`):** Purely deterministic keyword matching (`chest pain`, `400 kcal`, `prescribe`, `protein`/`meal`, `yoga`/`sleep`, `workout`/`sore`, fallback snapshot). No LLM API client exists.
-- **Coach Quota (`backend/app/main.py` lines 189–199, 1223–1242):** Free tier allows 5 user messages/day (`free_ai_coach_daily_limit = 5`). Pro/Elite return `unlimited: True`. Note: `_ai_quota_info` combines local `dt.date.today()` with UTC timezone for `today_start` and has no database lock for concurrent requests.
-- **Snap Meal Analyzer (`backend/app/engines/nutrition_ai.py`):** `analyze_snap_plate()` matches keywords in `plate_description` against a 15-item `SNAP_FOOD_KNOWLEDGE` dictionary (or returns a generic 380 kcal fallback). No image upload, vision model, or quota check is implemented.
-- **Physiology & Adaptive Workouts (`physiology.py`, `workout_ai.py`):** Deterministic Mifflin-St Jeor BMR/TDEE, body-type macro splits, Brzycki 1RM, recovery % decay/recovery, and rule-based exercise selection.
+- **Coach (`backend/app/engines/coach_ai.py`):** Deterministic keyword/rule matcher (placeholder — no live LLM client yet).
+- **Coach Quota (`backend/app/main.py` lines 339–361, 1860–1880):** Free tier allows 5 user messages/day (`free_ai_coach_daily_limit = 5`); Pro/Elite return `unlimited: True`.
+- **Snap & Diet Nutrition (`backend/app/engines/nutrition_ai.py`):** `analyze_snap_plate()` matches keywords against a 27-entry `SNAP_FOOD_KNOWLEDGE` dictionary (or generic 380 kcal fallback; no image upload/Vision API yet). `get_eating_out_guidance()` serves diet- & allergen-filtered Indian/global smart swaps (`GET /api/v1/diet/eating-out`).
+- **Physiology, Weight Planner & Athlete Score (`physiology.py`, `weight_planner.py`, `athlete_score.py`):** Deterministic Mifflin-St Jeor BMR/TDEE, Brzycki 1RM, recovery %, `rules-wt-v1.0` 7-day Weight Training planner (`ml_active: false`), and 90-day 5-pillar FitHub Athlete Score (`fithub-fas-v1`).
 
-### 2.5 Payments, Subscriptions, & B2B Gym Deals
-- `POST /api/v1/subscriptions/switch` (`main.py` lines 583–591) lets any authenticated user switch `user.subscription_tier` to any plan (`plan-pro-monthly`, `plan-pro-annual`, `plan-elite-coach`) with `provider="direct"` and zero payment verification.
-- `POST /api/v1/payments/checkout/create-order` (`payments.py` lines 19–36) generates random local hex IDs (`order_fh_*`, `sub_fh_*`) and does **not** call Razorpay's API even if keys are set.
-- `POST /api/v1/payments/checkout/verify` (`main.py` lines 649–713):
-  - `verify_gateway_signature` (`payments.py` lines 39–44) returns `True` if `secret` is empty, and `main.py` line 656 skips verification when `settings.razorpay_key_secret` is empty.
-  - Does not verify that `order_id` was issued to the current `user.id` for `plan.id`, nor prevent replay of `payment_id`/`order_id`.
-- `POST /api/v1/payments/webhook` (`main.py` lines 726–734) checks `X-Razorpay-Signature` (returning `503` if `razorpay_webhook_secret` is unset) and returns `{"status": "webhook_verified"}` without parsing events, deduplicating event IDs, or updating subscriptions/mandates.
-- `POST /api/v1/gym/owner/pay-deal` (`main.py` lines 1705–1774) records a `PaymentMandate`, `PaymentTransaction`, and marks `gym.payment_status` as `"paid_live"` (if Razorpay env vars exist) or `"paid_sandbox"` without gateway verification.
+### 2.5 Payments, Subscriptions, & B2B Gym Deals (`S0-06` Partial)
+- `POST /api/v1/subscriptions/switch` returns `HTTP 403` on paid tiers (`price_inr > 0`) unless `user.role == "platform_admin"` (free downgrade allowed).
+- `POST /api/v1/payments/checkout/create-order` persists a user- & plan-bound `PaymentOrder` row (`order_fh_*`); **still generates local hex references without calling Razorpay's live HTTP API**.
+- `POST /api/v1/payments/checkout/verify` enforces order ownership (`403`), plan match (`400`), replay guard (`409`), and fail-closed `verify_gateway_signature()` (`503` in staging/prod if secret missing; `400` on invalid HMAC).
+- `POST /api/v1/payments/webhook` verifies `X-Razorpay-Signature` fail-closed (`503`/`400`), deduplicates `PaymentWebhookEvent.event_id`, and updates `PaymentOrder` / `User.subscription_tier` on capture/refund.
+- **Remaining gap:** Live Razorpay SDK order creation + sandbox/production merchant testing pending credentials; `POST /api/v1/gym/owner/pay-deal` still marks `payment_status` without gateway signature check.
 
 ---
 
-## 3. Verified API Endpoint Inventory (`backend/app/main.py`)
+## 3. Verified API Route Groups (`backend/app/main.py` — 84 handlers)
 
 - **Web & Health:** `GET /`, `GET /favicon.ico`, `GET /api/v1/health`
-- **Auth & Account:** `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `GET /api/v1/auth/demo-profiles`, `POST /api/v1/auth/demo-login/{user_id}`, `DELETE /api/v1/account`
-- **Subscriptions & Payments:** `GET /api/v1/subscriptions/plans`, `POST /api/v1/subscriptions/switch`, `GET /api/v1/payments/status`, `POST /api/v1/payments/checkout/create-order`, `POST /api/v1/payments/checkout/verify`, `POST /api/v1/payments/mandate/cancel`, `POST /api/v1/payments/webhook`
-- **Profile & Dashboard:** `GET /api/v1/dashboard`, `PATCH /api/v1/profile`, `POST /api/v1/womens-wellness`
-- **Training & Activities:** `GET /api/v1/training/sections`, `POST /api/v1/workouts/generate`, `POST /api/v1/workouts/complete`, `GET /api/v1/workouts/history`, `POST /api/v1/routines`, `GET /api/v1/exercises`, `GET /api/v1/gps-activities`, `POST /api/v1/gps-activities`, `GET /api/v1/classes`, `POST /api/v1/classes/{class_id}/book`
-- **Nutrition & Habits:** `GET /api/v1/diet/plan`, `POST /api/v1/diet/plan`, `GET /api/v1/foods`, `GET /api/v1/meals/today`, `POST /api/v1/meals/log`, `DELETE /api/v1/meals/{meal_id}`, `POST /api/v1/meals/snap-analyze`, `POST /api/v1/habits`, `GET /api/v1/measurements`, `POST /api/v1/measurements`
-- **Coaches & Community:** `GET /api/v1/coach/history`, `POST /api/v1/coach/chat`, `GET /api/v1/coaches/human`, `POST /api/v1/coaches/book`, `GET /api/v1/community`, `POST /api/v1/community/posts`, `POST /api/v1/community/posts/{post_id}/kudos`, `POST /api/v1/challenges/{challenge_id}/join`
-- **Studio CMS & B2B Gym Admin/Owner/Member:** `GET /api/v1/studio/overview`, `POST /api/v1/studio/exercises`, `POST /api/v1/studio/foods`, `POST /api/v1/studio/classes`, `GET /api/v1/admin/gym-deals`, `POST /api/v1/admin/gym-deals`, `PATCH /api/v1/admin/gym-deals/{gym_id}`, `DELETE /api/v1/admin/gym-deals/{gym_id}`, `GET /api/v1/gym/owner/dashboard`, `POST /api/v1/gym/owner/passes/generate`, `POST /api/v1/gym/owner/members/assign`, `POST /api/v1/gym/owner/members/{membership_id}/revoke`, `POST /api/v1/gym/owner/pay-deal`, `GET /api/v1/gym/member/status`, `POST /api/v1/gym/member/redeem`
+- **Auth & Account:** `/api/v1/auth/{register,login,me,oauth/providers,oauth/login,demo-profiles,demo-login/{user_id}}`, `GET /api/v1/account/export`, `DELETE /api/v1/account`
+- **Subscriptions & Payments:** `/api/v1/subscriptions/{plans,switch}`, `/api/v1/payments/{status,checkout/create-order,checkout/verify,mandate/cancel,webhook}`
+- **Profile & Dashboard:** `GET /api/v1/dashboard`, `PATCH /api/v1/profile`, `GET /api/v1/ml/readiness`, `GET /api/v1/analytics/athlete-score`, `POST /api/v1/womens-wellness`
+- **Training, Plans & Activities:** `/api/v1/training/sections`, `/api/v1/workouts/{generate,complete,history}`, `/api/v1/plans/weight-training/{active,regenerate,versions,restore,skip-session,swap-exercise,sessions/{session_id}/adapt}`, `/api/v1/routines`, `/api/v1/exercises`, `/api/v1/gps-activities`, `/api/v1/classes*`
+- **Nutrition & Habits:** `/api/v1/diet/{plan,eating-out}`, `/api/v1/foods`, `/api/v1/meals/{today,log,{meal_id},snap-analyze}`, `/api/v1/habits`, `/api/v1/measurements`
+- **Badges, 90d Challenge, Notifications, Coaches & Community:** `/api/v1/badges`, `/api/v1/challenges/consistency-90*`, `/api/v1/notifications*`, `/api/v1/coach/*`, `/api/v1/coaches/*`, `/api/v1/community*`, `/api/v1/challenges/{id}/join`
+- **Studio CMS & B2B Gym Admin/Owner/Member:** `/api/v1/studio/*`, `/api/v1/admin/gym-deals*`, `/api/v1/gym/owner/*`, `/api/v1/gym/member/*`
 
 ---
 
-## 4. Implementation Status Summary
+## 4. Implementation Status Summary (Commit `a452290`)
 
 | Capability | Status |
 |---|---|
-| Email/password + JWT auth (backend) | **Implemented** |
-| Demo profile switcher | **Gated (opt-in dev/test only; disabled by default, rejected in staging/prod)** |
-| Mobile Onboarding, Sign-In, Profile Lock & 5-Tab UI | **Implemented (guided 12-step onboarding + permanent-field locks; account deletion UI pending)** |
-| Google Sign-In & Phone OTP | **Missing** |
-| Core Workout, Diet Plan, Habits, Meals, Measurements APIs | **Implemented** |
-| AI Coach & Snap Meal Analyzer | **Mocked / Rule-based** |
-| Razorpay Checkout, Webhooks, & B2B Deal Settlement | **Mocked / Insecure** |
-| PostgreSQL + Versioned Migrations | **Partial / Diverged** (`models.py` vs `fithub_schema.sql`) |
-| Android Health Connect / Wearables | **Missing** |
-| Hindi / Hinglish Localization | **Missing** |
-| Automated Backend & Mobile Config Tests | **Verified passing locally (SQLite + mocks)** |
-| Physical Android Device / EAS APK Validation | **Not verified** |
+| Email/password + JWT auth & PBKDF2-SHA256 | **Implemented & pytest-tested** |
+| Demo profile switcher hardening (`S0-02`, `S0-03`) | **Implemented & pytest-tested (off by default, rejected in staging/prod)** |
+| Mobile 11-step Onboarding, Profile Lock, Edit Height, Region/Diet Pickers & Settings Modal | **Implemented & JS-tested; physical Android QA pending** |
+| Weight-Training-only Gate (`rules-wt-v1.0`), 3-Phase Player, Calendar Strip, Athlete Score | **Implemented & auto-tested (SQLite + JS/Node); physical Android QA pending** |
+| 5-Category Badges, 90-Day Challenge & Local Notifications | **Implemented & auto-tested; remote push & Android QA pending** |
+| Food Search (`38` items), *Eating Out*, DPDP JSON Export, Delete Account UI & `i18n.ts` (`EN`/`HI`) | **Partially implemented & auto-tested; full Hindi, IFCT audit, & Android QA pending** |
+| Social OAuth (Google/Apple/FB/IG) & India Phone/OTP | **OAuth scaffold mock-tested (live keys pending); Phone/OTP missing (`BLOCKED`)** |
+| AI Coach & Snap Meal Analyzer | **Placeholder / rule- & dictionary-based (LLM/Vision `BLOCKED`)** |
+| Razorpay Checkout & Webhooks (`S0-06`) | **Partially implemented (auth/HMAC/idempotency pytest-tested; live Razorpay HTTP SDK pending)** |
+| PostgreSQL + Alembic Migrations (`S0-05`) | **Partially implemented (`d716f86ad5e5` SQLite/offline-SQL tested; real PostgreSQL validation pending)** |
+| Android Health Connect & Sentry | **Missing / Planned** |
+| Physical Android Device / EAS APK Validation (`S1-01`) | **Pending (not verified)** |
 
 ---
 
-## 5. Top 10 Risks (Priority Order)
+## 5. Key Risks & Resolved Items
 
-1. **P0 — Client-side free Pro/Elite upgrade:** `POST /api/v1/subscriptions/switch` and `POST /api/v1/gym/owner/pay-deal` grant paid tiers/paid status without payment verification.
-2. **P0 — Payment signature fails open:** `verify_gateway_signature` returns `True` when `secret` is empty; `checkout/verify` skips signature checks if `razorpay_key_secret` is unset; `payments/webhook` does not update state or enforce idempotency.
-3. **Resolved in S0-02 (was P0 — Demo auth defaults on + mobile auto-login):** `FITHUB_ALLOW_DEMO_PROFILES` now defaults to `false`, staging/production reject `true`, and `FitHubApp.tsx` / `web/index.html` no longer auto-login to demo profiles. Remaining note: `seed.py` still seeds `demo-*` accounts with default password `fithub123` on empty DBs.
-4. **Resolved in S0-03 (was P0 — Hardcoded JWT fallback secret & no env guard):** `staging`/`production` now fail startup if `FITHUB_JWT_SECRET` is missing, default, placeholder, `< 32` chars, or low-entropy.
-5. **P0 — SQLite vs. PostgreSQL schema incompatibility:** `sql/fithub_schema.sql` (`uuid` PKs, RLS without policies) conflicts with `models.py` (`String(64)` IDs), and `create_all()` is used instead of migrations.
-6. **Resolved in S0-03 (was P0 — Wildcard CORS):** Replaced `allow_origins=["*"]` with explicit `FITHUB_CORS_ORIGINS` allowlists (local origins in dev/test, empty or `https://`-only in production).
-7. **P0 — Localhost mobile API fallback:** `api.ts` defaults to `http://127.0.0.1:8000`, which breaks on physical Android devices and APKs.
-8. **P1 — SQLite FK cascades disabled:** `database.py` does not enable `PRAGMA foreign_keys=ON` for SQLite.
-9. **P1 — Missing mobile error/timeout/offline/auth UX:** `api.ts` has no timeouts and `FitHubApp.tsx` silently catches errors in multiple user actions.
-10. **P1 — Unmetered `snap-analyze`, non-atomic AI quota, unused Android permissions:** `snap-analyze` lacks quota/tier checks; `_ai_quota_info` mixes local date with UTC; `app.json` declares `ACCESS_FINE_LOCATION` and `ACTIVITY_RECOGNITION` without implemented flows.
+1. **Partially Mitigated (was P0 — Client-side Pro upgrade / Fail-open Razorpay `S0-06`):** Public paid upgrades blocked on `/subscriptions/switch`, `PaymentOrder` bound cleanly, and HMAC/webhook checks fail closed in `pytest`. **Open:** live Razorpay HTTP API integration, credentialed sandbox/prod checkout test, and `/api/v1/gym/owner/pay-deal` gateway verification.
+2. **Partially Mitigated (was P0 — Schema drift & disabled SQLite FKs `S0-05`):** SQLite `PRAGMA foreign_keys=ON` enabled, `sql/fithub_schema.sql` detached & deprecated, Alembic baseline (`d716f86ad5e5`, 43 tables) verified on SQLite & `--sql`. **Open:** verifying Alembic `upgrade`/`downgrade` & startup against a disposable **PostgreSQL** instance.
+3. **Resolved in S0-02 / S0-03:** `FITHUB_ALLOW_DEMO_PROFILES` defaults `false`, staging/prod validate JWT secret entropy & explicit CORS origins, and auto demo login removed (`seed.py` still seeds `demo-*` test accounts on empty DBs).
+4. **Resolved in S0-04 / S0-07 (Pending Physical Device QA):** `api.ts` validates `EXPO_PUBLIC_API_URL`, blocks localhost/placeholders in release builds, enforces 15s timeouts, stores native tokens in `expo-secure-store`, and `app.json` clears unused Android permissions (`"permissions": []`).
+5. **Open (P1) — Mock AI, Quota Locking & Cost Controls:** `coach_ai.py` and `nutrition_ai.py` remain deterministic rule/dictionary placeholders; `snap-analyze` lacks quota gating; production rate limits & live LLM/SMS vendor budgets remain open.
+6. **Open (P0 before release) — Physical Android Device QA (`S1-01`):** No physical Android / EAS preview APK verification has been executed yet.

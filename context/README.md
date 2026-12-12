@@ -6,10 +6,9 @@ This folder is the centralized context hub for **FitHub** (`d:\downloads\All\dec
 
 1. **[FITHUB_PROJECT_RECOMMENDATIONS.md](file:///d:/downloads/All/december-26/fithub/context/FITHUB_PROJECT_RECOMMENDATIONS.md)**  
    The single source of truth for product direction, non-negotiable agent rules, controlled autonomy boundaries, phased roadmap (Stages 0–4), architecture requirements, and open decisions.
-2. **[CODEBASE_AUDIT_AND_ARCHITECTURE.md](file:///d:/downloads/All/december-26/fithub/context/CODEBASE_AUDIT_AND_ARCHITECTURE.md)**  
-   Verified repository file map, subsystem behavior (startup, auth, database schema drift, rule-based AI, sandbox payments, B2B gym deals, mobile/web clients), full `/api/v1/*` endpoint inventory, implementation status matrix, and Top 10 prioritized risks.
-3. **[STAGE0_BASELINE_AND_BACKLOG.md](file:///d:/downloads/All/december-26/fithub/context/STAGE0_BASELINE_AND_BACKLOG.md)**  
-   Verified S0-01 baseline & S0-02 progress (`70e3768` + S0-02 demo auth removal), Stage 0 stabilization plan (`S0-01`–`S0-07`), and pending developer approval items.
+2. **[PRD_fithub_master_product_requirements_document.md](file:///d:/downloads/All/december-26/fithub/context/PRD_fithub_master_product_requirements_document.md):** Master Single Source of Truth PRD covering competitive Freeletics synthesis, screen specs, functional requirements, Stage 0–4 roadmap/backlog, acceptance criteria, and open product decisions (reconciled to `a452290`).
+3. **[CODEBASE_AUDIT_AND_ARCHITECTURE.md](file:///d:/downloads/All/december-26/fithub/context/CODEBASE_AUDIT_AND_ARCHITECTURE.md):** Verified repository file map (43 ORM tables, 84 route handlers), subsystem behavior, Alembic baseline status, implementation matrix, and remaining open risks.
+4. **[STAGE0_BASELINE_AND_BACKLOG.md](file:///d:/downloads/All/december-26/fithub/context/STAGE0_BASELINE_AND_BACKLOG.md):** Verified toolchain baseline (`a452290`), Stage 0–3 implementation & automated test log, and pending PostgreSQL/Android/vendor verification gates.
 
 ## Quick Local Commands
 

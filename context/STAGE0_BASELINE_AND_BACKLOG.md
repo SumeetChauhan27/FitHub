@@ -4,12 +4,12 @@
 
 ## 1. Verified Baseline & Progress Log
 
-- **Last Updated:** 2026-12-11 (after **Stage 3 `S3-01` / `NEW-04`: 90-Day FitHub Athlete Score, Weekly Training Digest & Multi-Set PR Persistence Fix**)
-- **Branch / Commit:** `test...origin/test` at `376c838` (initial baseline `70e3768`) + uncommitted workspace cleanup, S0-03, Expo SDK 58 upgrade, and onboarding/UI upgrade
+- **Last Updated:** 2026-12-12 (reconciled to `test` baseline commit `a452290`; Stages 0–3 implementation & auto-tests recorded, PostgreSQL & Android QA pending)
+- **Branch / Commit:** `test...origin/test` at `a452290` (`main` untouched at `70e3768`, clean working tree before doc reconciliation)
 - **Local Toolchain Verified:**
   - Python: `3.12.4` (external virtual environment at `C:\Users\Sumeet\.venvs\fithub`)
   - Node.js: `v22.23.2`, npm: `10.9.8` (`mobile-app/node_modules/` installed for Expo SDK 58)
-  - Expo SDK: `58.1.1` (`react-native 0.88.1`, `react 19.3.0`, `typescript ~6.0.3`)
+  - Expo SDK: `~58.1.3` (`react-native 0.88.2`, `react 19.3.0`, `typescript ~6.0.3`)
   - Android ADB: Present at `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` (`adb devices` returned 0 connected devices/emulators)
 
 ### Latest Verified Checks (Post Phase 6 Full Regression)
@@ -40,18 +40,18 @@
 3. **S0-03 — Secure production configuration** *(Complete)*
    - *Changed:* `backend/app/config.py`, `backend/app/security.py`, `backend/app/main.py`, `deploy/.env.example`, `deploy/docker-compose.yml`, `backend/tests/test_fithub_platform.py`
    - *Done:* `staging`/`production` reject missing, default, placeholder, `< 32`-char, or low-entropy `FITHUB_JWT_SECRET` values; replaced wildcard CORS with explicit `FITHUB_CORS_ORIGINS` allowlists (`https://`-only in production, empty default for native mobile-only); `security.py` reads `get_settings()` dynamically; added HSTS on HTTPS production requests; removed placeholder JWT fallback in `deploy/docker-compose.yml`; added unit/integration tests.
-4. **S0-04 — Fix mobile API environment configuration** *(Complete)*
+4. **S0-04 — Fix mobile API environment configuration** *(Implemented & auto-tested; physical Android LAN/APK test pending `S1-01`)*
    - *Changed:* `mobile-app/src/services/api.ts`, `mobile-app/src/screens/FitHubApp.tsx`, `mobile-app/tests/mobile_config.test.mjs`
    - *Done:* `resolveApiConfig()` blocks empty/`127.0.0.1`/`localhost`/placeholder URLs in release (`!__DEV__`) builds, auto-resolves Metro LAN host in dev, enforces 15s `AbortController` timeout, and parses both `error.message` & `detail` with existing `Retry` UI.
-5. **S0-05 — Standardize database and migrations** *(Complete for SQLite & Alembic Baseline; live PostgreSQL run pending container env)*
-   - *Changed:* `backend/app/database.py`, `backend/app/seed.py`, `backend/requirements.txt`, `backend/alembic.ini`, `backend/alembic/env.py`, `backend/alembic/versions/*_initial_fithub_schema.py`, `deploy/docker-compose.yml`, `sql/fithub_schema.sql`, `backend/tests/test_fithub_platform.py`
-   - *Done:* Enabled SQLite `PRAGMA foreign_keys=ON`, fixed FK parent-flush ordering in `seed_fithub_if_empty()`, removed conflicting `sql/fithub_schema.sql` Docker entrypoint mount, initialized Alembic across all 42 ORM tables, and tested clean-DB `alembic upgrade head`.
-6. **S0-06 — Subscription authorization audit** *(Complete)*
+5. **S0-05 — Standardize database and migrations** *(Partial: SQLite FK pragma, Alembic baseline `d716f86ad5e5` across 43 tables, offline SQL & SQLite `upgrade head` test verified; **real PostgreSQL migration validation still pending**)*
+   - *Changed:* `backend/app/database.py`, `backend/app/seed.py`, `backend/requirements.txt`, `backend/alembic.ini`, `backend/alembic/env.py`, `backend/alembic/versions/d716f86ad5e5_initial_fithub_schema.py`, `deploy/docker-compose.yml`, `sql/fithub_schema.sql`, `backend/tests/test_fithub_platform.py`
+   - *Done:* Enabled SQLite `PRAGMA foreign_keys=ON`, fixed FK parent-flush ordering in `seed_fithub_if_empty()`, removed conflicting `sql/fithub_schema.sql` Docker entrypoint mount (marked deprecated reference), initialized Alembic across all 43 ORM tables, verified offline SQLite-dialect SQL generation (`alembic -c backend/alembic.ini upgrade head --sql`, 785 lines), and tested clean SQLite `alembic upgrade head`. **Still Pending:** running `alembic upgrade head`, API startup, and downgrade checks against a disposable PostgreSQL container.
+6. **S0-06 — Subscription authorization audit** *(Partial: code-level authorization/signature/replay hardening complete & pytest-verified; **live Razorpay HTTP SDK & sandbox/prod gateway testing pending credentials**)*
    - *Changed:* `backend/app/main.py`, `backend/app/engines/payments.py`, `backend/app/models.py` (`PaymentOrder`, `PaymentWebhookEvent`), `backend/tests/test_fithub_platform.py`
-   - *Done:* Restricted `/api/v1/subscriptions/switch` paid upgrades (`HTTP 403` for non-admin members; free downgrade still allowed), bound `PaymentOrder` rows to `(user_id, plan_id)` preventing IDOR/replay (`403`/`409`), made `verify_gateway_signature` fail closed when secret is empty (`staging`/`production` reject missing secret with `503`), and added idempotent `PaymentWebhookEvent` refund/capture handling.
-7. **S0-07 — Baseline mobile token & permission hardening** *(Complete)*
+   - *Done:* Restricted `/api/v1/subscriptions/switch` paid upgrades (`HTTP 403` unless `user.role == "platform_admin"`; free downgrade still allowed), bound `PaymentOrder` rows to `(user_id, plan_id)` preventing IDOR/replay (`403`/`409`), made `verify_gateway_signature` fail closed when secret is empty (`staging`/`production` reject missing secret with `503`), and added idempotent `PaymentWebhookEvent` refund/capture handling. **Still Pending:** replacing local order ID generation in `payments.py` with live Razorpay HTTP API calls + testing with sandbox/live merchant keys, and securing `/api/v1/gym/owner/pay-deal`.
+7. **S0-07 — Baseline mobile token & permission hardening** *(Code & config tests complete; physical Android keystore check pending `S1-01`)*
    - *Changed:* `mobile-app/package.json` (`expo-secure-store`), `mobile-app/src/services/api.ts`, `mobile-app/app.json`, `mobile-app/tests/mobile_config.test.mjs`
-   - *Done:* Migrated native mobile JWT storage to `expo-secure-store` (with seamless legacy `AsyncStorage` migration and web fallback) and removed unused `ACCESS_FINE_LOCATION`/`ACTIVITY_RECOGNITION` Android permissions from `app.json`.
+   - *Done:* Migrated native mobile JWT storage to `expo-secure-store` (with seamless legacy `AsyncStorage` migration and web fallback) and removed unused `ACCESS_FINE_LOCATION`/`ACTIVITY_RECOGNITION` Android permissions from `app.json` (`"permissions": []`).
 8. **Phase 2 — Profile, Unit Conversion & Streak Integrity Fixes** *(Complete)*
    - *Changed:* `mobile-app/src/utils/units.ts`, `mobile-app/tests/units.test.mjs`, `mobile-app/src/screens/OnboardingFlow.tsx`, `mobile-app/src/screens/FitHubApp.tsx`, `mobile-app/tests/mobile_config.test.mjs`, `mobile-app/package.json`, `backend/app/main.py`, `backend/tests/test_fithub_platform.py`
    - *Done:* Shared unit-conversion utility (`1 in = 2.54 cm`, `1 ft = 12 in`, `1 kg = 2.2046226218 lb`) eliminating precision drift and `5'12"` / `185 cm -> 5'8"` bugs; removed all padlock (`🔒`) UI emojis; unlocked `height_cm` with an explicit `Edit Height` + confirmation modal (recalculating BMR/BMI/macros without altering logs); added `KG`/`LB` toggle & strict weight/target-weight validation in Profile & Diet Builder; fixed `POST /api/v1/workouts/complete` so daily streak increments at most once per UTC calendar day and only `target_metric == "workouts"` challenges increment.
@@ -73,10 +73,10 @@
 14. **Stage 1 (`S1-02`) — 7-Day Calendar Strip, 3-Phase Guided Workout Player & Pre-Workout Adapt Session** *(Complete in code; device QA `S1-01` pending)*
     - *Changed:* `backend/app/schemas.py`, `backend/app/engines/weight_planner.py`, `backend/app/main.py`, `mobile-app/src/utils/workoutRunner.ts`, `mobile-app/src/components/{WeeklyCalendarStrip.tsx,ActiveWorkoutModal.tsx}`, `mobile-app/src/screens/FitHubApp.tsx`, `mobile-app/tests/{catalog_selection.test.mjs,mobile_config.test.mjs}`, `backend/tests/test_fithub_platform.py`
     - *Done:* Added `WeeklyCalendarStrip` (Perfect Week + Streak + Completed/Today/Future/Rest/Skipped shape markers on `Today` & `Train`), `ActiveWorkoutModal` (3-phase Dynamic Warmup → Un-timed Working Sets with Progressive Warm-Up Sets, Rest Timer, intra-set `Too Heavy? Lighten`, `AsyncStorage` draft recovery & Form Demo → Active Cooldown → Completion/Feedback), and transient `POST /api/v1/plans/weight-training/sessions/{id}/adapt` (No Gear, 15–20m Express, Lower Intensity, up to 2 sore muscle exclusions without overwriting weekly `WorkoutPlan`).
-15. **Stage 2 (`S2-03` & `S2-04`) — Expanded Indian/Global Foods, Eating Out Smart Swaps (`NEW-05`), DPDP JSON Export & EN/HI Localization** *(Complete for unblocked items; `S2-01` Phone OTP & `S2-02` paid LLM/Vision + Sentry blocked on external vendor credentials)*
-    - *Changed:* `backend/app/seed.py` (`ensure_food_catalog`), `backend/app/engines/nutrition_ai.py` (`get_eating_out_guidance`, `HOUSEHOLD_PORTION_GUIDES`, expanded `SNAP_FOOD_KNOWLEDGE` & `DIET_COMPATIBILITY`), `backend/app/schemas.py` (`allergies` on registration), `backend/app/main.py` (`GET /api/v1/diet/eating-out`, `GET /api/v1/account/export`), `mobile-app/src/data/i18n.ts`, `mobile-app/src/screens/FitHubApp.tsx`, `mobile-app/tests/{catalog_selection.test.mjs,mobile_config.test.mjs}`, `backend/tests/test_fithub_platform.py`
-    - *Done:* Added idempotent Indian household food catalog (`katori`, `roti`, `dosa`, `khichdi`, `curd`, `chaas`, `makhana`), diet- & allergen-filtered `Eating Out Smart Swaps` (`NEW-05`), food search with household portion multipliers (`0.5×`–`2×`) in `Diet`, self-service DPDP JSON Export (`GET /api/v1/account/export` + Share modal) alongside Account Deletion UI in `Profile`, and offline English/हिन्दी (`EN`/`HI`) UI toggle (`i18n.ts`).
-16. **Stage 3 (`S3-01` / `NEW-04`) — FitHub Athlete Score (90d) & Weekly Training Digest** *(Complete for unblocked items; `S3-02` FCM remote push & Android Health Connect dev build pending vendor/build setup)*
+15. **Stage 2 (`S2-03` & `S2-04`) — Expanded Indian/Global Foods, Eating Out Smart Swaps (`NEW-05`), DPDP JSON Export & EN/HI Localization** *(Partially complete & auto-tested; `S2-01` Phone OTP / live OAuth, `S2-02` LLM/Vision, Sentry, full Hindi coverage, and Android QA still pending/blocked)*
+    - *Changed:* `backend/app/seed.py` (`ensure_food_catalog`: 38 foods), `backend/app/engines/nutrition_ai.py` (`get_eating_out_guidance`, `HOUSEHOLD_PORTION_GUIDES`, 27-item `SNAP_FOOD_KNOWLEDGE` & expanded `DIET_COMPATIBILITY`), `backend/app/schemas.py` (`allergies` on registration), `backend/app/main.py` (`GET /api/v1/diet/eating-out`, `GET /api/v1/account/export`), `mobile-app/src/data/i18n.ts`, `mobile-app/src/screens/FitHubApp.tsx`, `mobile-app/tests/{catalog_selection.test.mjs,mobile_config.test.mjs}`, `backend/tests/test_fithub_platform.py`
+    - *Done:* Added idempotent Indian household food catalog (`katori`, `roti`, `dosa`, `khichdi`, `curd`, `chaas`, `makhana`), diet- & allergen-filtered `Eating Out Smart Swaps` (`NEW-05`), food search with household portion multipliers (`0.5×`–`2×`) in `Diet`, self-service DPDP JSON Export (`GET /api/v1/account/export` + Share modal) alongside Account Deletion UI in `Profile`, and offline English/हिन्दी (`EN`/`HI`) dictionary (`i18n.ts`).
+16. **Stage 3 (`S3-01` / `NEW-04`) — FitHub Athlete Score (90d) & Weekly Training Digest** *(Code & auto-tests complete; Android QA, automated Monday push, FCM `S3-02` & Health Connect still pending)*
     - *Changed:* `backend/app/engines/athlete_score.py`, `backend/app/main.py` (`GET /api/v1/analytics/athlete-score`, `dashboard.athlete_score_summary`, multi-set `ExercisePersonalRecord` in-session PR cache fix in `POST /api/v1/workouts/complete`), `mobile-app/src/components/AthleteScoreCard.tsx`, `mobile-app/src/data/i18n.ts`, `mobile-app/src/screens/FitHubApp.tsx`, `mobile-app/tests/{catalog_selection.test.mjs,mobile_config.test.mjs}`, `backend/tests/test_fithub_platform.py`
     - *Done:* Added rolling 90-day 5-pillar FitHub Athlete Score (`Consistency`, `Strength (1RM)`, `Volume & Endurance`, `Form & Technique`, `Habit Adherence`), tier/level XP progress, honest zero-workout baseline behavior, 7-day Weekly Training Digest (`workouts_completed_7d`, `minutes_trained_7d`, `total_volume_kg_7d`, `prs_earned_7d`, `meals_logged_7d`), and fixed a real `IntegrityError` when multiple sets of the same exercise unlock/update PRs in one workout submission.
 
@@ -84,12 +84,12 @@
 
 ## 3. Decisions Requiring Developer Approval
 
-### Immediate Stage 0 Approvals (Section 0.3 Boundaries)
-1. **Root `.gitignore` & venv cleanup:** Completed (`.venv/` moved to `%USERPROFILE%\.venvs\fithub`, `scripts/generate_fithub_docs.py` + `python-docx`/`matplotlib` removed). Confirm whether `backend/web/index.html` and `scripts/*.bat` should be kept.
-3. **Lock down `/api/v1/subscriptions/switch`:** Confirm removing or restricting public Pro/Elite plan switching (keeping only free downgrade or test/admin-only use), updating `FitHubApp.tsx` and `test_fithub_platform.py` accordingly.
-4. **Database canonical schema (`models.py` vs `sql/fithub_schema.sql`):** Confirm making SQLAlchemy + Alembic the canonical migration workflow and how to align `String(64)` vs `uuid` primary keys in `sql/fithub_schema.sql`.
-5. **Replace mobile `demo-aarav` auto-login:** Completed in S0-02 (`FitHubApp.tsx` now renders Sign In / Create Account).
-6. **Android permissions in `mobile-app/app.json`:** Confirm keeping or temporarily removing `ACCESS_FINE_LOCATION` and `ACTIVITY_RECOGNITION` until GPS/Health Connect features are wired.
+### Immediate Stage 0 Actions & Approvals (Section 0.3 Boundaries)
+1. **Root `.gitignore` & venv cleanup:** Implemented (`.venv/` moved to `%USERPROFILE%\.venvs\fithub`, `scripts/generate_fithub_docs.py` deletion approved/retained + `python-docx`/`matplotlib` removed). Confirm whether `backend/web/index.html` and `scripts/*.bat` should be kept long-term.
+2. **Restricted `/api/v1/subscriptions/switch`:** Implemented in S0-06 (`HTTP 403` for non-`platform_admin` on paid plans; free downgrade allowed); live Razorpay HTTP API settlement remains pending credentials.
+3. **Database canonical schema (`models.py` + Alembic vs `sql/fithub_schema.sql`):** `models.py` (43 tables, `String(64)` PKs) + Alembic baseline `d716f86ad5e5` are configured and tested on SQLite; `sql/fithub_schema.sql` (`uuid` PKs) is marked deprecated reference only. Live PostgreSQL validation still pending.
+4. **Replace mobile `demo-aarav` auto-login:** Implemented in S0-02 (`FitHubApp.tsx` renders Sign In / Guided Onboarding by default).
+5. **Android permissions in `mobile-app/app.json`:** Unused `ACCESS_FINE_LOCATION` and `ACTIVITY_RECOGNITION` removed in S0-07 (`"permissions": []`) until Health Connect / GPS features launch.
 
 ### Open Product & Vendor Decisions (Section 13)
 - First beta audience cohort details

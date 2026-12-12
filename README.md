@@ -1,6 +1,6 @@
 # FitHub — All-in-One AI Fitness, Nutrition, Yoga & Coaching Platform
 
-**Platforms:** iOS + Android (`mobile-app/` React Native + Expo) · Interactive Web Preview & Companion Studio (`backend/web/index.html`) · FastAPI REST API (`backend/`) · PostgreSQL / Supabase (`sql/fithub_schema.sql`)
+**Platforms:** iOS + Android (`mobile-app/` React Native + Expo) · Interactive Web Preview & Companion Studio (`backend/web/index.html`) · FastAPI REST API (`backend/`) · SQLAlchemy / Alembic (`backend/alembic/`; legacy `sql/fithub_schema.sql` deprecated)
 
 **Audience:** Beginners to Advanced (Gender-aware BMR/TDEE, muscle recovery & comfort modes)  
 **Business Model:** Free + Premium Subscription (**FitHub Free**, **FitHub Pro Monthly/Annual**, **FitHub Elite + 1-on-1 Human Coach**)
