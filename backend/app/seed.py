@@ -4,6 +4,7 @@ import datetime as dt
 
 from sqlalchemy.orm import Session
 
+from .engines.badges import ensure_badge_catalog
 from .engines.gym_deals import compute_gym_deal_pricing
 from .engines.physiology import MUSCLE_GROUPS, compute_bmr_tdee_and_macros
 from .models import (
@@ -34,7 +35,111 @@ from .models import (
 from .security import hash_password
 
 
+def ensure_exercise_catalog(db: Session) -> None:
+    """Idempotently ensure canonical exercises across all 6 training categories exist."""
+    catalog = [
+        Exercise(id="ex-cardio-run", name="Tempo Treadmill / Outdoor Run", section="cardio_hiit", category="cardio", primary_muscle="Quads", secondary_muscles=["Hamstrings", "Glutes", "Core"], stabilizer_muscles=["Back"], equipment="running", difficulty="beginner", form_cues=["Upright posture, midfoot strike under hips"], animation_type="cardio", met_value=9.2, default_sets=1, default_reps=20),
+        Exercise(id="ex-cardio-cycle", name="Steady-State & Zone 2 Cycling", section="cardio_hiit", category="cardio", primary_muscle="Quads", secondary_muscles=["Glutes", "Hamstrings"], stabilizer_muscles=["Core"], equipment="cycling", difficulty="beginner", form_cues=["Smooth circular pedal stroke, relaxed shoulders"], animation_type="cardio", met_value=7.5, default_sets=1, default_reps=25),
+        Exercise(id="ex-cardio-swim", name="Freestyle Swim / Pool Endurance Laps", section="cardio_hiit", category="cardio", primary_muscle="Back", secondary_muscles=["Shoulders", "Core"], stabilizer_muscles=["Quads"], equipment="pool", difficulty="intermediate", form_cues=["Long streamlined reach, bilateral breathing"], animation_type="cardio", met_value=8.6, default_sets=4, default_reps=10),
+        Exercise(id="ex-cardio-jumprope", name="Rhythmic Jump Rope Conditioning", section="cardio_hiit", category="cardio", primary_muscle="Quads", secondary_muscles=["Shoulders", "Core"], stabilizer_muscles=["Arms"], equipment="bodyweight", difficulty="beginner", form_cues=["Small wrist turns, soft bounces on balls of feet"], animation_type="cardio", met_value=10.0, default_sets=4, default_reps=45),
+        Exercise(id="ex-wt-pulldown", name="Wide-Grip Cable / Machine Lat Pulldown", section="heavy_weight", category="strength", primary_muscle="Back", secondary_muscles=["Arms"], stabilizer_muscles=["Core"], equipment="machine", difficulty="beginner", form_cues=["Drive elbows down to ribs without leaning back"], animation_type="row", met_value=5.6, default_sets=3, default_reps=12),
+        Exercise(id="ex-wt-legpress", name="45-Degree Machine Leg Press", section="heavy_weight", category="strength", primary_muscle="Quads", secondary_muscles=["Glutes", "Hamstrings"], stabilizer_muscles=["Core"], equipment="machine", difficulty="beginner", form_cues=["Control descent, push through heels without knee lock"], animation_type="squat", met_value=6.2, default_sets=4, default_reps=10),
+        Exercise(id="ex-wt-cablerow", name="Seated Cable Horizontal Row", section="heavy_weight", category="strength", primary_muscle="Back", secondary_muscles=["Arms", "Shoulders"], stabilizer_muscles=["Core"], equipment="machine", difficulty="beginner", form_cues=["Pull handles to lower ribs, squeeze shoulder blades cleanly"], animation_type="row", met_value=5.4, default_sets=3, default_reps=12),
+        Exercise(id="ex-wt-legcurl", name="Machine Seated / Lying Hamstring Curl", section="heavy_weight", category="strength", primary_muscle="Hamstrings", secondary_muscles=["Glutes"], stabilizer_muscles=["Core"], equipment="machine", difficulty="beginner", form_cues=["Control full return without lifting hips"], animation_type="hinge", met_value=4.8, default_sets=3, default_reps=12),
+        Exercise(id="ex-wt-latraise", name="Dumbbell Side Lateral Raise", section="heavy_weight", category="strength", primary_muscle="Shoulders", secondary_muscles=["Arms"], stabilizer_muscles=["Core"], equipment="dumbbell", difficulty="beginner", form_cues=["Soft elbow bend, raise to shoulder line under control"], animation_type="press", met_value=4.2, default_sets=3, default_reps=15),
+        Exercise(id="ex-wt-split-squat", name="Dumbbell Split Squat / Weighted Lunge", section="heavy_weight", category="strength", primary_muscle="Quads", secondary_muscles=["Glutes", "Hamstrings"], stabilizer_muscles=["Core"], equipment="dumbbell", difficulty="intermediate", form_cues=["Keep torso tall, front knee tracks toes"], animation_type="squat", met_value=6.4, default_sets=3, default_reps=10),
+        Exercise(id="ex-wt-calf", name="Standing Weighted Calf Raise", section="heavy_weight", category="strength", primary_muscle="Quads", secondary_muscles=["Hamstrings"], stabilizer_muscles=["Core"], equipment="dumbbell", difficulty="beginner", form_cues=["Full 2-second pause at bottom & top of each rep"], animation_type="squat", met_value=3.8, default_sets=3, default_reps=15),
+        Exercise(id="ex-wt-benchrow", name="Bench-Supported Chest-Supported Dumbbell Row", section="heavy_weight", category="strength", primary_muscle="Back", secondary_muscles=["Arms", "Shoulders"], stabilizer_muscles=["Core"], equipment="bench", difficulty="beginner", form_cues=["Chest anchored cleanly on incline bench, zero lower-back momentum"], animation_type="row", met_value=5.5, default_sets=3, default_reps=12),
+        Exercise(id="ex-wt-bandpress", name="Resistance Band Standing Chest Press", section="heavy_weight", category="strength", primary_muscle="Chest", secondary_muscles=["Shoulders", "Arms"], stabilizer_muscles=["Core"], equipment="bands", difficulty="beginner", form_cues=["Anchor band securely at chest height, stagger stance cleanly"], animation_type="press", met_value=4.5, default_sets=3, default_reps=15),
+        Exercise(id="ex-wt-bandrdl", name="Resistance Band Romanian Deadlift", section="heavy_weight", category="strength", primary_muscle="Hamstrings", secondary_muscles=["Glutes", "Back"], stabilizer_muscles=["Core"], equipment="bands", difficulty="beginner", form_cues=["Stand evenly on band, hinge hips back with flat spine"], animation_type="hinge", met_value=4.8, default_sets=3, default_reps=15),
+        Exercise(id="ex-iso-wallsit", name="Isometric 90-Degree Wall Sit Hold", section="bodyweight_mobility", category="isometric", primary_muscle="Quads", secondary_muscles=["Glutes", "Core"], stabilizer_muscles=["Hamstrings"], equipment="bodyweight", difficulty="beginner", form_cues=["Flatten spine against wall, hold parallel thighs steady"], animation_type="squat", met_value=4.5, default_sets=3, default_reps=45),
+        Exercise(id="ex-iso-staticlunge", name="Static Split Lunge Hold", section="bodyweight_mobility", category="isometric", primary_muscle="Quads", secondary_muscles=["Glutes", "Hamstrings"], stabilizer_muscles=["Core"], equipment="bodyweight", difficulty="beginner", form_cues=["Front shin vertical, back knee hovering cleanly"], animation_type="squat", met_value=4.8, default_sets=3, default_reps=30),
+        Exercise(id="ex-iso-plank", name="Isometric Forearm Plank Hold", section="bodyweight_mobility", category="isometric", primary_muscle="Core", secondary_muscles=["Shoulders", "Glutes"], stabilizer_muscles=["Back"], equipment="bodyweight", difficulty="beginner", form_cues=["Tuck ribs, squeeze glutes, breathe evenly for full hold"], animation_type="plank", met_value=4.2, default_sets=3, default_reps=45),
+        Exercise(id="ex-iso-glutebridge", name="Isometric Glute Bridge Hold", section="bodyweight_mobility", category="isometric", primary_muscle="Glutes", secondary_muscles=["Hamstrings", "Core"], stabilizer_muscles=["Back"], equipment="bodyweight", difficulty="beginner", form_cues=["Drive heels down, hold top hip extension without arching"], animation_type="hinge", met_value=4.0, default_sets=3, default_reps=35),
+        Exercise(id="ex-hiit-sprint", name="Sprint Interval Repeats (20s/40s)", section="cardio_hiit", category="hiit", primary_muscle="Quads", secondary_muscles=["Hamstrings", "Glutes"], stabilizer_muscles=["Core"], equipment="running", difficulty="intermediate", form_cues=["Fast arm drive during 20s burst, walk 40s recovery"], animation_type="hiit", met_value=11.0, default_sets=6, default_reps=20),
+        Exercise(id="ex-mob-dynamic", name="World's Greatest Dynamic Stretch Flow", section="yoga", category="mobility", primary_muscle="Hamstrings", secondary_muscles=["Glutes", "Back", "Shoulders"], stabilizer_muscles=["Core"], equipment="mat", difficulty="beginner", form_cues=["Smooth lunge rotation with thoracic reach"], animation_type="yoga", met_value=3.2, default_sets=2, default_reps=8),
+        Exercise(id="ex-mob-static", name="Static Hip Flexor & Hamstring Stretch", section="yoga", category="mobility", primary_muscle="Hamstrings", secondary_muscles=["Quads", "Glutes"], stabilizer_muscles=["Core"], equipment="mat", difficulty="beginner", form_cues=["Relax shoulders, lengthen gently for 30s per side"], animation_type="yoga", met_value=2.4, default_sets=2, default_reps=30),
+        Exercise(id="ex-bw-lunge", name="Alternating Bodyweight Lunges", section="bodyweight_mobility", category="bodyweight", primary_muscle="Quads", secondary_muscles=["Glutes", "Hamstrings"], stabilizer_muscles=["Core"], equipment="bodyweight", difficulty="beginner", form_cues=["Step cleanly, keep torso tall and knee aligned"], animation_type="squat", met_value=5.8, default_sets=3, default_reps=16),
+    ]
+    existing_ids = {r[0] for r in db.query(Exercise.id).all()}
+    added = False
+    for ex in catalog:
+        if ex.id not in existing_ids:
+            db.add(ex)
+            added = True
+    if added:
+        db.commit()
+
+
+def ensure_food_catalog(db: Session) -> None:
+    """Idempotently ensure Indian household-unit, Jain/Sattvic & global foods exist."""
+    catalog = [
+        # INDIA (IN) — Core + Household Units (katori, roti, idli, dosa, bowl)
+        FoodItem(id="fd-in-poha", name="Kanda Poha with Peas", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="1 bowl (220g)", calories_kcal=250, protein_g=6.5, carbs_g=43.0, fat_g=5.5, diet_tags=["veg", "vegan", "non_veg", "halal"], barcode="8901001004"),
+        FoodItem(id="fd-in-besan", name="Besan Paneer Chilla (2 pcs)", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="2 medium chillas", calories_kcal=285, protein_g=16.5, carbs_g=29.0, fat_g=10.5, diet_tags=["veg", "non_veg", "halal", "jain", "sattvic", "high_protein"], allergens=["dairy"], barcode="8901001005"),
+        FoodItem(id="fd-in-idli", name="Steamed Idli & Sambar", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="3 idlis + 1 katori sambar", calories_kcal=260, protein_g=9.5, carbs_g=48.0, fat_g=2.5, diet_tags=["veg", "vegan", "non_veg", "halal", "sattvic", "low_fat"], barcode="8901001003"),
+        FoodItem(id="fd-in-dosa", name="Plain Sada Dosa + Sambar", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="1 dosa + 1 katori sambar", calories_kcal=245, protein_g=7.5, carbs_g=40.0, fat_g=5.5, diet_tags=["veg", "vegan", "non_veg", "halal", "sattvic"]),
+        FoodItem(id="fd-in-upma", name="Vegetable Suji Upma", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="1 bowl (200g)", calories_kcal=240, protein_g=6.5, carbs_g=38.0, fat_g=6.5, diet_tags=["veg", "vegan", "non_veg", "halal", "sattvic"], allergens=["gluten"]),
+        FoodItem(id="fd-in-khichdi", name="Moong Dal Khichdi + Curd", country_code="IN", cuisine_region="India", meal_slot_hint="lunch", serving_label="1 bowl (260g) + 1 katori curd", calories_kcal=345, protein_g=14.5, carbs_g=54.0, fat_g=7.5, diet_tags=["veg", "non_veg", "halal", "jain", "sattvic"], allergens=["dairy"]),
+        FoodItem(id="fd-in-jain-dalroti", name="Jain Lauki Chana Dal + 2 Phulkas", country_code="IN", cuisine_region="India", meal_slot_hint="dinner", serving_label="1 katori dal + 2 rotis", calories_kcal=335, protein_g=14.0, carbs_g=56.0, fat_g=5.8, diet_tags=["veg", "vegan", "jain", "sattvic", "halal"], allergens=["gluten"]),
+        FoodItem(id="fd-in-eggbhurji", name="Masala Egg Bhurji & 2 Rotis", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="3 eggs + 2 rotis", calories_kcal=390, protein_g=24.0, carbs_g=36.0, fat_g=16.0, diet_tags=["eggetarian", "non_veg", "halal", "high_protein"], allergens=["egg", "gluten"]),
+        FoodItem(id="fd-in-eggwhites", name="Boiled Egg Whites (4 whites) + Pepper", country_code="IN", cuisine_region="India", meal_slot_hint="snack", serving_label="4 egg whites", calories_kcal=68, protein_g=14.4, carbs_g=0.8, fat_g=0.2, diet_tags=["eggetarian", "non_veg", "halal", "high_protein", "keto", "low_carb", "low_fat"], allergens=["egg"]),
+        FoodItem(id="fd-in-dalroti", name="Yellow Dal Tadka + 2 Phulkas", country_code="IN", cuisine_region="India", meal_slot_hint="lunch", serving_label="1 katori dal + 2 rotis", calories_kcal=365, protein_g=16.5, carbs_g=60.0, fat_g=6.2, diet_tags=["veg", "vegan", "non_veg", "halal"], allergens=["gluten"], barcode="8901001001"),
+        FoodItem(id="fd-in-paneer", name="Grilled Paneer Tikka & Salad", country_code="IN", cuisine_region="India", meal_slot_hint="dinner", serving_label="180g + veggies", calories_kcal=335, protein_g=24.0, carbs_g=10.0, fat_g=22.0, diet_tags=["veg", "non_veg", "keto", "low_carb", "high_protein", "jain"], allergens=["dairy"], barcode="8901001002"),
+        FoodItem(id="fd-in-palakpaneer", name="Palak Paneer + 2 Multigrain Rotis", country_code="IN", cuisine_region="India", meal_slot_hint="dinner", serving_label="1 katori + 2 rotis", calories_kcal=420, protein_g=21.0, carbs_g=42.0, fat_g=18.0, diet_tags=["veg", "non_veg", "jain", "high_protein"], allergens=["dairy", "gluten"]),
+        FoodItem(id="fd-in-rajma", name="Rajma Masala & Brown Rice", country_code="IN", cuisine_region="India", meal_slot_hint="lunch", serving_label="1 bowl (300g)", calories_kcal=390, protein_g=15.0, carbs_g=66.0, fat_g=6.5, diet_tags=["veg", "vegan", "non_veg", "halal"]),
+        FoodItem(id="fd-in-chole", name="Chole Masala + Steamed Jeera Rice", country_code="IN", cuisine_region="India", meal_slot_hint="lunch", serving_label="1 katori chole + 1 bowl rice", calories_kcal=410, protein_g=14.0, carbs_g=70.0, fat_g=7.5, diet_tags=["veg", "vegan", "non_veg", "halal"]),
+        FoodItem(id="fd-in-tandoori", name="Tandoori Chicken & Mint Chutney", country_code="IN", cuisine_region="India", meal_slot_hint="lunch", serving_label="200g + greens", calories_kcal=320, protein_g=44.0, carbs_g=6.0, fat_g=11.0, diet_tags=["non_veg", "halal", "high_protein", "low_carb", "keto", "paleo"], barcode="8901001007"),
+        FoodItem(id="fd-in-fishcurry", name="Coastal Fish Curry & Steamed Rice", country_code="IN", cuisine_region="India", meal_slot_hint="dinner", serving_label="150g fish + 1 bowl rice", calories_kcal=415, protein_g=33.0, carbs_g=46.0, fat_g=10.5, diet_tags=["pescatarian", "non_veg", "halal", "mediterranean"], allergens=["fish"]),
+        FoodItem(id="fd-in-sprouts", name="Moong Sprouts Masala Chaat", country_code="IN", cuisine_region="India", meal_slot_hint="snack", serving_label="1 bowl (150g)", calories_kcal=165, protein_g=11.5, carbs_g=24.0, fat_g=2.0, diet_tags=["veg", "vegan", "non_veg", "halal", "sattvic", "low_fat"], barcode="8901001009"),
+        FoodItem(id="fd-in-curd", name="Plain Homemade Curd / Dahi", country_code="IN", cuisine_region="India", meal_slot_hint="snack", serving_label="1 katori (150ml)", calories_kcal=95, protein_g=5.5, carbs_g=7.0, fat_g=5.0, diet_tags=["veg", "non_veg", "jain", "sattvic", "halal"], allergens=["dairy"]),
+        FoodItem(id="fd-in-chaas", name="Roasted Jeera Buttermilk / Chaas", country_code="IN", cuisine_region="India", meal_slot_hint="snack", serving_label="1 glass (250ml)", calories_kcal=55, protein_g=2.8, carbs_g=4.5, fat_g=2.2, diet_tags=["veg", "non_veg", "jain", "sattvic", "halal", "low_fat"], allergens=["dairy"]),
+        FoodItem(id="fd-in-makhana", name="Dry-Roasted Makhana & Peanuts", country_code="IN", cuisine_region="India", meal_slot_hint="snack", serving_label="1 cup (40g)", calories_kcal=175, protein_g=6.5, carbs_g=21.0, fat_g=7.0, diet_tags=["veg", "vegan", "non_veg", "jain", "sattvic", "halal"], allergens=["peanut"]),
+        FoodItem(id="fd-in-soya", name="High-Protein Soya Chunk Bhurji", country_code="IN", cuisine_region="India", meal_slot_hint="dinner", serving_label="180g cooked", calories_kcal=290, protein_g=32.0, carbs_g=22.0, fat_g=7.0, diet_tags=["veg", "vegan", "non_veg", "halal", "high_protein", "jain"], allergens=["soy"]),
+
+        # USA (US)
+        FoodItem(id="fd-us-oats", name="Steel-Cut Oats, Berries & Chia", country_code="US", cuisine_region="United States", meal_slot_hint="breakfast", serving_label="1 large bowl", calories_kcal=310, protein_g=11.0, carbs_g=49.0, fat_g=7.5, diet_tags=["veg", "vegan", "non_veg", "halal"], barcode="8901002001"),
+        FoodItem(id="fd-us-chicken", name="Grilled Chicken Quinoa Power Bowl", country_code="US", cuisine_region="United States", meal_slot_hint="lunch", serving_label="320g bowl", calories_kcal=440, protein_g=43.0, carbs_g=38.0, fat_g=12.0, diet_tags=["non_veg", "halal", "high_protein"]),
+        FoodItem(id="fd-us-tofu", name="Roasted Black Bean & Tofu Burrito Bowl", country_code="US", cuisine_region="United States", meal_slot_hint="lunch", serving_label="320g bowl", calories_kcal=390, protein_g=24.0, carbs_g=48.0, fat_g=11.0, diet_tags=["veg", "vegan", "non_veg", "halal", "high_protein"], allergens=["soy"]),
+        FoodItem(id="fd-us-greek", name="Greek Yogurt Parfait & Almonds", country_code="US", cuisine_region="United States", meal_slot_hint="snack", serving_label="200g cup", calories_kcal=210, protein_g=20.0, carbs_g=16.0, fat_g=7.0, diet_tags=["veg", "non_veg", "high_protein"], allergens=["dairy", "tree_nuts"], barcode="8901002002"),
+        FoodItem(id="fd-us-salmon", name="Baked Atlantic Salmon & Asparagus", country_code="US", cuisine_region="United States", meal_slot_hint="dinner", serving_label="180g + greens", calories_kcal=370, protein_g=36.0, carbs_g=10.0, fat_g=20.0, diet_tags=["pescatarian", "non_veg", "halal", "mediterranean", "keto", "low_carb", "high_protein", "paleo"], allergens=["fish"]),
+
+        # UK (GB)
+        FoodItem(id="fd-gb-porridge", name="Scottish Oat Porridge & Flax", country_code="GB", cuisine_region="United Kingdom", meal_slot_hint="breakfast", serving_label="1 bowl", calories_kcal=290, protein_g=10.0, carbs_g=48.0, fat_g=6.0, diet_tags=["veg", "vegan", "non_veg"]),
+        FoodItem(id="fd-gb-cod", name="Baked Cod, Peas & New Potatoes", country_code="GB", cuisine_region="United Kingdom", meal_slot_hint="dinner", serving_label="1 plate", calories_kcal=360, protein_g=34.0, carbs_g=36.0, fat_g=8.0, diet_tags=["pescatarian", "non_veg", "high_protein"], allergens=["fish"]),
+        FoodItem(id="fd-gb-lentil", name="British Roast Vegetable & Lentil Cottage Pie", country_code="GB", cuisine_region="United Kingdom", meal_slot_hint="lunch", serving_label="1 serving", calories_kcal=350, protein_g=16.0, carbs_g=52.0, fat_g=8.0, diet_tags=["veg", "vegan", "non_veg"]),
+
+        # UAE / Middle East (AE)
+        FoodItem(id="fd-ae-shakshuka", name="Poached Egg Shakshuka & Pita", country_code="AE", cuisine_region="UAE / Middle East", meal_slot_hint="breakfast", serving_label="2 eggs + sauce", calories_kcal=310, protein_g=17.0, carbs_g=28.0, fat_g=14.0, diet_tags=["eggetarian", "veg", "non_veg", "halal"], allergens=["egg"]),
+        FoodItem(id="fd-ae-chicken", name="Halal Chicken Shawarma Salad & Hummus", country_code="AE", cuisine_region="UAE / Middle East", meal_slot_hint="lunch", serving_label="1 bowl", calories_kcal=410, protein_g=38.0, carbs_g=26.0, fat_g=16.0, diet_tags=["non_veg", "halal", "high_protein"]),
+        FoodItem(id="fd-ae-falafel", name="Baked Chickpea Falafel & Tabbouleh Bowl", country_code="AE", cuisine_region="UAE / Middle East", meal_slot_hint="dinner", serving_label="1 bowl", calories_kcal=360, protein_g=15.0, carbs_g=48.0, fat_g=12.0, diet_tags=["veg", "vegan", "non_veg", "halal", "mediterranean"]),
+
+        # JAPAN (JP)
+        FoodItem(id="fd-jp-miso", name="Tofu Miso Soup, Edamame & Rice", country_code="JP", cuisine_region="Japan", meal_slot_hint="breakfast", serving_label="1 set", calories_kcal=310, protein_g=18.0, carbs_g=44.0, fat_g=6.5, diet_tags=["veg", "vegan", "pescatarian", "non_veg"], allergens=["soy"]),
+        FoodItem(id="fd-jp-teriyaki", name="Grilled Salmon Teriyaki & Steamed Broccoli", country_code="JP", cuisine_region="Japan", meal_slot_hint="dinner", serving_label="1 bento", calories_kcal=420, protein_g=35.0, carbs_g=32.0, fat_g=16.0, diet_tags=["pescatarian", "non_veg", "high_protein"], allergens=["fish", "soy"]),
+
+        # FRANCE / MEDITERRANEAN (FR)
+        FoodItem(id="fd-fr-medbowl", name="Mediterranean Chickpea Ratatouille & Farro", country_code="FR", cuisine_region="France / Mediterranean", meal_slot_hint="lunch", serving_label="1 bowl", calories_kcal=370, protein_g=15.0, carbs_g=54.0, fat_g=10.5, diet_tags=["veg", "vegan", "non_veg", "mediterranean"]),
+        FoodItem(id="fd-fr-omelette", name="Herb Fines Omelette & Sourdough Toast", country_code="FR", cuisine_region="France / Mediterranean", meal_slot_hint="breakfast", serving_label="2 eggs + slice", calories_kcal=295, protein_g=16.5, carbs_g=24.0, fat_g=14.0, diet_tags=["eggetarian", "veg", "non_veg"], allergens=["egg", "gluten"]),
+
+        # GLOBAL SNACKS & SHAKES
+        FoodItem(id="fd-glb-whey", name="FitHub Isolate Protein Scoop", country_code="GLOBAL", cuisine_region="Global", meal_slot_hint="snack", serving_label="1 scoop (32g)", calories_kcal=125, protein_g=25.0, carbs_g=2.5, fat_g=1.5, diet_tags=["veg", "non_veg", "halal", "high_protein", "low_carb", "keto"], allergens=["dairy"], barcode="8901234567890"),
+        FoodItem(id="fd-glb-plantshake", name="Pea & Hemp Vegan Protein Shake + Banana", country_code="GLOBAL", cuisine_region="Global", meal_slot_hint="snack", serving_label="350 ml", calories_kcal=225, protein_g=24.0, carbs_g=26.0, fat_g=3.0, diet_tags=["veg", "vegan", "non_veg", "halal", "high_protein"], barcode="8909876543210"),
+    ]
+    existing_ids = {r[0] for r in db.query(FoodItem.id).all()}
+    added = False
+    for fd in catalog:
+        if fd.id not in existing_ids:
+            db.add(fd)
+            added = True
+    if added:
+        db.commit()
+
+
 def seed_fithub_if_empty(db: Session) -> None:
+    ensure_badge_catalog(db)
+    ensure_exercise_catalog(db)
+    ensure_food_catalog(db)
     if db.query(SubscriptionPlan).count() > 0:
         return
 
@@ -133,51 +238,10 @@ def seed_fithub_if_empty(db: Session) -> None:
         Exercise(id="ex-plank", name="Forearm Plank & Cat-Cow Flow", section="bodyweight_mobility", category="mobility", primary_muscle="Core", secondary_muscles=["Back"], stabilizer_muscles=["Shoulders"], equipment="bodyweight", difficulty="beginner", form_cues=["Brace ribs cleanly, breathe steadily"], animation_type="plank", met_value=4.0, default_sets=3, default_reps=40),
     ]
     db.add_all(exercises)
+    db.flush()
+    ensure_exercise_catalog(db)
 
-    # 3. Country-Specific Foods (Veg, Non-Veg, Vegan, Eggetarian, Pescatarian, Halal)
-    foods = [
-        # INDIA (IN)
-        FoodItem(id="fd-in-poha", name="Kanda Poha with Peas", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="1 bowl (220g)", calories_kcal=250, protein_g=6.5, carbs_g=43.0, fat_g=5.5, diet_tags=["veg", "vegan", "non_veg", "halal"], barcode="8901001004"),
-        FoodItem(id="fd-in-besan", name="Besan Paneer Chilla (2 pcs)", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="2 medium chillas", calories_kcal=285, protein_g=16.5, carbs_g=29.0, fat_g=10.5, diet_tags=["veg", "non_veg", "halal"], allergens=["dairy"], barcode="8901001005"),
-        FoodItem(id="fd-in-idli", name="Steamed Idli & Sambar", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="3 idlis + bowl", calories_kcal=260, protein_g=9.5, carbs_g=48.0, fat_g=2.5, diet_tags=["veg", "vegan", "non_veg", "halal"], barcode="8901001003"),
-        FoodItem(id="fd-in-eggbhurji", name="Masala Egg Bhurji & 2 Rotis", country_code="IN", cuisine_region="India", meal_slot_hint="breakfast", serving_label="3 eggs + 2 rotis", calories_kcal=390, protein_g=24.0, carbs_g=36.0, fat_g=16.0, diet_tags=["eggetarian", "non_veg", "halal"]),
-        FoodItem(id="fd-in-dalroti", name="Yellow Dal Tadka + 2 Phulkas", country_code="IN", cuisine_region="India", meal_slot_hint="lunch", serving_label="1 bowl + 2 rotis", calories_kcal=365, protein_g=16.5, carbs_g=60.0, fat_g=6.2, diet_tags=["veg", "vegan", "non_veg", "halal"], allergens=["gluten"], barcode="8901001001"),
-        FoodItem(id="fd-in-paneer", name="Grilled Paneer Tikka & Salad", country_code="IN", cuisine_region="India", meal_slot_hint="dinner", serving_label="180g + veggies", calories_kcal=335, protein_g=24.0, carbs_g=10.0, fat_g=22.0, diet_tags=["veg", "non_veg"], allergens=["dairy"], barcode="8901001002"),
-        FoodItem(id="fd-in-rajma", name="Rajma Masala & Brown Rice", country_code="IN", cuisine_region="India", meal_slot_hint="lunch", serving_label="1 bowl (300g)", calories_kcal=390, protein_g=15.0, carbs_g=66.0, fat_g=6.5, diet_tags=["veg", "vegan", "non_veg", "halal"]),
-        FoodItem(id="fd-in-tandoori", name="Tandoori Chicken & Mint Chutney", country_code="IN", cuisine_region="India", meal_slot_hint="lunch", serving_label="200g + greens", calories_kcal=320, protein_g=44.0, carbs_g=6.0, fat_g=11.0, diet_tags=["non_veg", "halal"], barcode="8901001007"),
-        FoodItem(id="fd-in-sprouts", name="Moong Sprouts Masala Chaat", country_code="IN", cuisine_region="India", meal_slot_hint="snack", serving_label="1 bowl (150g)", calories_kcal=165, protein_g=11.5, carbs_g=24.0, fat_g=2.0, diet_tags=["veg", "vegan", "non_veg", "halal"], barcode="8901001009"),
-        FoodItem(id="fd-in-soya", name="High-Protein Soya Chunk Bhurji", country_code="IN", cuisine_region="India", meal_slot_hint="dinner", serving_label="180g cooked", calories_kcal=290, protein_g=32.0, carbs_g=22.0, fat_g=7.0, diet_tags=["veg", "vegan", "non_veg", "halal"], allergens=["soy"]),
-
-        # USA (US)
-        FoodItem(id="fd-us-oats", name="Steel-Cut Oats, Berries & Chia", country_code="US", cuisine_region="United States", meal_slot_hint="breakfast", serving_label="1 large bowl", calories_kcal=310, protein_g=11.0, carbs_g=49.0, fat_g=7.5, diet_tags=["veg", "vegan", "non_veg", "halal"], barcode="8901002001"),
-        FoodItem(id="fd-us-chicken", name="Grilled Chicken Quinoa Power Bowl", country_code="US", cuisine_region="United States", meal_slot_hint="lunch", serving_label="320g bowl", calories_kcal=440, protein_g=43.0, carbs_g=38.0, fat_g=12.0, diet_tags=["non_veg", "halal"]),
-        FoodItem(id="fd-us-tofu", name="Roasted Black Bean & Tofu Burrito Bowl", country_code="US", cuisine_region="United States", meal_slot_hint="lunch", serving_label="320g bowl", calories_kcal=390, protein_g=24.0, carbs_g=48.0, fat_g=11.0, diet_tags=["veg", "vegan", "non_veg", "halal"], allergens=["soy"]),
-        FoodItem(id="fd-us-greek", name="Greek Yogurt Parfait & Almonds", country_code="US", cuisine_region="United States", meal_slot_hint="snack", serving_label="200g cup", calories_kcal=210, protein_g=20.0, carbs_g=16.0, fat_g=7.0, diet_tags=["veg", "non_veg"], allergens=["dairy"], barcode="8901002002"),
-        FoodItem(id="fd-us-salmon", name="Baked Atlantic Salmon & Asparagus", country_code="US", cuisine_region="United States", meal_slot_hint="dinner", serving_label="180g + greens", calories_kcal=370, protein_g=36.0, carbs_g=10.0, fat_g=20.0, diet_tags=["pescatarian", "non_veg", "halal"], allergens=["fish"]),
-
-        # UK (GB)
-        FoodItem(id="fd-gb-porridge", name="Scottish Oat Porridge & Flax", country_code="GB", cuisine_region="United Kingdom", meal_slot_hint="breakfast", serving_label="1 bowl", calories_kcal=290, protein_g=10.0, carbs_g=48.0, fat_g=6.0, diet_tags=["veg", "vegan", "non_veg"]),
-        FoodItem(id="fd-gb-cod", name="Baked Cod, Peas & New Potatoes", country_code="GB", cuisine_region="United Kingdom", meal_slot_hint="dinner", serving_label="1 plate", calories_kcal=360, protein_g=34.0, carbs_g=36.0, fat_g=8.0, diet_tags=["pescatarian", "non_veg"], allergens=["fish"]),
-        FoodItem(id="fd-gb-lentil", name="British Roast Vegetable & Lentil Cottage Pie", country_code="GB", cuisine_region="United Kingdom", meal_slot_hint="lunch", serving_label="1 serving", calories_kcal=350, protein_g=16.0, carbs_g=52.0, fat_g=8.0, diet_tags=["veg", "vegan", "non_veg"]),
-
-        # UAE / Middle East (AE)
-        FoodItem(id="fd-ae-shakshuka", name="Poached Egg Shakshuka & Pita", country_code="AE", cuisine_region="UAE / Middle East", meal_slot_hint="breakfast", serving_label="2 eggs + sauce", calories_kcal=310, protein_g=17.0, carbs_g=28.0, fat_g=14.0, diet_tags=["eggetarian", "veg", "non_veg", "halal"], allergens=["egg"]),
-        FoodItem(id="fd-ae-chicken", name="Halal Chicken Shawarma Salad & Hummus", country_code="AE", cuisine_region="UAE / Middle East", meal_slot_hint="lunch", serving_label="1 bowl", calories_kcal=410, protein_g=38.0, carbs_g=26.0, fat_g=16.0, diet_tags=["non_veg", "halal"]),
-        FoodItem(id="fd-ae-falafel", name="Baked Chickpea Falafel & Tabbouleh Bowl", country_code="AE", cuisine_region="UAE / Middle East", meal_slot_hint="dinner", serving_label="1 bowl", calories_kcal=360, protein_g=15.0, carbs_g=48.0, fat_g=12.0, diet_tags=["veg", "vegan", "non_veg", "halal"]),
-
-        # JAPAN (JP)
-        FoodItem(id="fd-jp-miso", name="Tofu Miso Soup, Edamame & Rice", country_code="JP", cuisine_region="Japan", meal_slot_hint="breakfast", serving_label="1 set", calories_kcal=310, protein_g=18.0, carbs_g=44.0, fat_g=6.5, diet_tags=["veg", "vegan", "pescatarian", "non_veg"], allergens=["soy"]),
-        FoodItem(id="fd-jp-teriyaki", name="Grilled Salmon Teriyaki & Steamed Broccoli", country_code="JP", cuisine_region="Japan", meal_slot_hint="dinner", serving_label="1 bento", calories_kcal=420, protein_g=35.0, carbs_g=32.0, fat_g=16.0, diet_tags=["pescatarian", "non_veg"], allergens=["fish", "soy"]),
-
-        # FRANCE / MEDITERRANEAN (FR)
-        FoodItem(id="fd-fr-medbowl", name="Mediterranean Chickpea Ratatouille & Farro", country_code="FR", cuisine_region="France / Mediterranean", meal_slot_hint="lunch", serving_label="1 bowl", calories_kcal=370, protein_g=15.0, carbs_g=54.0, fat_g=10.5, diet_tags=["veg", "vegan", "non_veg"]),
-        FoodItem(id="fd-fr-omelette", name="Herb Fines Omelette & Sourdough Toast", country_code="FR", cuisine_region="France / Mediterranean", meal_slot_hint="breakfast", serving_label="2 eggs + slice", calories_kcal=295, protein_g=16.5, carbs_g=24.0, fat_g=14.0, diet_tags=["eggetarian", "veg", "non_veg"], allergens=["egg", "gluten"]),
-
-        # GLOBAL SNACKS & SHAKES
-        FoodItem(id="fd-glb-whey", name="FitHub Isolate Protein Scoop", country_code="GLOBAL", cuisine_region="Global", meal_slot_hint="snack", serving_label="1 scoop (32g)", calories_kcal=125, protein_g=25.0, carbs_g=2.5, fat_g=1.5, diet_tags=["veg", "non_veg", "halal"], allergens=["dairy"], barcode="8901234567890"),
-        FoodItem(id="fd-glb-plantshake", name="Pea & Hemp Vegan Protein Shake + Banana", country_code="GLOBAL", cuisine_region="Global", meal_slot_hint="snack", serving_label="350 ml", calories_kcal=225, protein_g=24.0, carbs_g=26.0, fat_g=3.0, diet_tags=["veg", "vegan", "non_veg", "halal"], barcode="8909876543210"),
-    ]
-    db.add_all(foods)
+    # 3. Country-Specific & Household Foods seeded idempotently via ensure_food_catalog(db) above.
 
     # 4. Studio Classes
     classes = [
@@ -223,12 +287,14 @@ def seed_fithub_if_empty(db: Session) -> None:
 
     for spec in demo_specs:
         db.add(User(id=spec["id"], email=spec["email"], password_hash=pw_hash, full_name=spec["name"], role=spec["role"], subscription_tier=spec["tier"], grow_coins=spec["coins"], current_streak_days=spec["streak"], longest_streak_days=spec["streak"] + 4))
+        db.flush()
         calc = compute_bmr_tdee_and_macros(gender=spec["gender"], biological_sex_ref=spec["bio_ref"], body_type=spec["bt"], age=spec["age"], height_cm=spec["h"], weight_kg=spec["w"], activity_level=spec["act"], primary_goal=spec["goal"])
         db.add(UserProfile(
             user_id=spec["id"], country_code=spec["cc"], gender=spec["gender"], biological_sex_ref=spec["bio_ref"], body_type=spec["bt"],
             age=spec["age"], height_cm=spec["h"], weight_kg=spec["w"], target_weight_kg=spec["tw"], fitness_level=spec["lvl"],
             primary_goal=spec["goal"], activity_level=spec["act"], training_location=spec["loc"], available_equipment=spec["eq"],
             diet_preference=spec["diet"], allergies=spec["allergies"], workout_days_per_week=spec["days"], preferred_duration_min=spec["dur"],
+            onboarding_completed=True,
             daily_calorie_target=calc["daily_calorie_target"], protein_target_g=calc["protein_target_g"], carbs_target_g=calc["carbs_target_g"], fat_target_g=calc["fat_target_g"], water_target_ml=calc["water_target_ml"],
         ))
         db.add(UserSubscription(user_id=spec["id"], plan_id=spec["plan"], status="active", provider="direct"))
@@ -321,6 +387,7 @@ def seed_fithub_if_empty(db: Session) -> None:
             next_billing_at=now + dt.timedelta(days=30),
         ),
     ])
+    db.flush()
     db.add_all([
         GymMemberPass(id="gp-iron-vip", gym_id="gym-ironpulse", pass_code="IRON-VIP01", batch_label="VIP Single Member Pass", max_uses=1, uses_count=0, status="active"),
         GymMemberPass(id="gp-iron-desk", gym_id="gym-ironpulse", pass_code="IRONPULSE-DESK", batch_label="Reception Front Desk Pass (50 uses)", max_uses=50, uses_count=0, status="active"),

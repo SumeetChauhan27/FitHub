@@ -12,11 +12,30 @@ class RegisterRequest(BaseModel):
     gender: str = Field(default="prefer_not_to_say")
     body_type: str = Field(default="mesomorph")
     diet_preference: str = Field(default="veg")
+    allergies: List[str] = Field(default_factory=list)
     fitness_level: str = Field(default="beginner")
     primary_goal: str = Field(default="recomposition")
     age: int = Field(default=28, ge=13, le=100)
     height_cm: float = Field(default=170.0, ge=100, le=240)
     weight_kg: float = Field(default=70.0, ge=30, le=280)
+    activity_level: str = Field(default="moderate")
+    training_location: str = Field(default="home")
+    available_equipment: List[str] = Field(default_factory=lambda: ["bodyweight"])
+    workout_days_per_week: int = Field(default=4, ge=1, le=7)
+    preferred_duration_min: int = Field(default=35, ge=10, le=120)
+    birth_month: Optional[int] = Field(default=None, ge=1, le=12)
+    birth_year: Optional[int] = Field(default=None, ge=1925, le=2015)
+    secondary_goals: List[str] = Field(default_factory=list)
+    focus_muscles: List[str] = Field(default_factory=list)
+    fitness_relationship: str = Field(default="new", max_length=48)
+    training_journey: str = Field(default="ultimate_strength", max_length=64)
+    training_types: List[str] = Field(default_factory=lambda: ["weight_training"])
+    movement_restrictions: List[str] = Field(default_factory=list)
+    disliked_exercises: List[str] = Field(default_factory=list)
+    personalization_consent: bool = True
+    ml_training_consent: bool = False
+    reminders_enabled: bool = False
+    onboarding_completed: bool = False
     gym_code: Optional[str] = Field(default=None, max_length=48)
 
 
@@ -43,6 +62,19 @@ class ProfileUpdateRequest(BaseModel):
     allergies: Optional[List[str]] = None
     workout_days_per_week: Optional[int] = Field(default=None, ge=1, le=7)
     preferred_duration_min: Optional[int] = Field(default=None, ge=10, le=120)
+    birth_month: Optional[int] = Field(default=None, ge=1, le=12)
+    birth_year: Optional[int] = Field(default=None, ge=1925, le=2015)
+    secondary_goals: Optional[List[str]] = None
+    focus_muscles: Optional[List[str]] = None
+    fitness_relationship: Optional[str] = Field(default=None, max_length=48)
+    training_journey: Optional[str] = Field(default=None, max_length=64)
+    training_types: Optional[List[str]] = None
+    movement_restrictions: Optional[List[str]] = None
+    disliked_exercises: Optional[List[str]] = None
+    personalization_consent: Optional[bool] = None
+    ml_training_consent: Optional[bool] = None
+    reminders_enabled: Optional[bool] = None
+    complete_onboarding: Optional[bool] = None
 
 
 class DietPlanRequest(BaseModel):
@@ -79,6 +111,7 @@ class CheckoutVerifyRequest(BaseModel):
 
 class GenerateWorkoutRequest(BaseModel):
     section: str = Field(default="all")  # all, heavy_weight, yoga, cardio_hiit, bodyweight_mobility
+    training_types: Optional[List[str]] = None  # cardio, weight_training, isometric, hiit, flexibility_mobility, bodyweight
     mood_or_adapt: str = Field(default="standard")
     target_duration_min: Optional[int] = Field(default=None, ge=10, le=90)
     focus_muscles: Optional[List[str]] = None
@@ -100,6 +133,14 @@ class CompleteWorkoutRequest(BaseModel):
     energy_score: int = Field(default=85, ge=10, le=100)
     sets: List[SetEntry] = Field(default_factory=list)
     share_to_feed: bool = True
+    client_event_id: Optional[str] = Field(default=None, max_length=80)
+    planned_session_id: Optional[str] = Field(default=None, max_length=64)
+    completion_status: str = Field(default="completed", pattern=r"^(completed|partial|skipped)$")
+    difficulty_rating: Optional[str] = Field(default=None, pattern=r"^(too_easy|appropriate|too_difficult)$")
+    pain_flagged: bool = False
+    flagged_exercise_id: Optional[str] = Field(default=None, max_length=64)
+    pain_area: Optional[str] = Field(default=None, max_length=64)
+    feedback_notes: str = Field(default="", max_length=280)
 
 
 class SaveCustomRoutineRequest(BaseModel):
@@ -268,3 +309,87 @@ class GymDealPayRequest(BaseModel):
     payment_method: str = Field(default="upi_autopay")
     payer_handle: str = Field(default="gymowner@upi", max_length=120)
     auto_debit_consent: bool = Field(default=True)
+
+
+class ConsistencyChallengeStartRequest(BaseModel):
+    timezone_name: str = Field(default="UTC", max_length=64)
+    restart: bool = False
+
+
+class NotificationPreferenceUpdateRequest(BaseModel):
+    master_enabled: Optional[bool] = None
+    workout_reminders_enabled: Optional[bool] = None
+    pr_milestones_enabled: Optional[bool] = None
+    challenge_activity_enabled: Optional[bool] = None
+    weekly_recap_enabled: Optional[bool] = None
+    reward_alerts_enabled: Optional[bool] = None
+    lock_screen_private_details: Optional[bool] = None
+    reminder_hour: Optional[int] = Field(default=None, ge=0, le=23)
+    reminder_minute: Optional[int] = Field(default=None, ge=0, le=59)
+    quiet_hours_start: Optional[str] = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    quiet_hours_end: Optional[str] = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    timezone_name: Optional[str] = Field(default=None, max_length=64)
+    os_permission_status: Optional[str] = Field(default=None, pattern=r"^(undetermined|granted|denied|revoked)$")
+
+
+class NotificationDeviceRegisterRequest(BaseModel):
+    platform: str = Field(default="android", pattern=r"^(android|ios|web)$")
+    device_token: str = Field(min_length=8, max_length=512)
+
+
+class NotificationDeviceInvalidateRequest(BaseModel):
+    device_token: Optional[str] = Field(default=None, max_length=512)
+    reason: str = Field(default="stale_or_signed_out", max_length=120)
+
+
+class SwapPlanExerciseRequest(BaseModel):
+    session_id: str = Field(min_length=3, max_length=64)
+    exercise_id: str = Field(min_length=2, max_length=64)
+    mark_disliked: bool = False
+    reason: str = Field(default="user_swap", max_length=120)
+
+
+class AdaptPlanSessionRequest(BaseModel):
+    mode: str = Field(default="standard", pattern=r"^(standard|no_equipment|express_15m|lower_intensity)$")
+    excluded_muscles: List[str] = Field(default_factory=list, max_length=2)
+
+
+class OAuthOnboardingProfileInput(BaseModel):
+    country_code: str = Field(default="IN")
+    gender: str = Field(default="prefer_not_to_say")
+    body_type: str = Field(default="mesomorph")
+    diet_preference: str = Field(default="veg")
+    allergies: List[str] = Field(default_factory=list)
+    fitness_level: str = Field(default="beginner")
+    primary_goal: str = Field(default="recomposition")
+    age: int = Field(default=28, ge=13, le=100)
+    height_cm: float = Field(default=170.0, ge=100, le=240)
+    weight_kg: float = Field(default=70.0, ge=30, le=280)
+    activity_level: str = Field(default="moderate")
+    training_location: str = Field(default="home")
+    available_equipment: List[str] = Field(default_factory=lambda: ["bodyweight"])
+    workout_days_per_week: int = Field(default=4, ge=1, le=7)
+    preferred_duration_min: int = Field(default=35, ge=10, le=120)
+    birth_month: Optional[int] = Field(default=None, ge=1, le=12)
+    birth_year: Optional[int] = Field(default=None, ge=1925, le=2015)
+    secondary_goals: List[str] = Field(default_factory=list)
+    focus_muscles: List[str] = Field(default_factory=list)
+    fitness_relationship: str = Field(default="new", max_length=48)
+    training_journey: str = Field(default="ultimate_strength", max_length=64)
+    training_types: List[str] = Field(default_factory=lambda: ["weight_training"])
+    movement_restrictions: List[str] = Field(default_factory=list)
+    personalization_consent: bool = True
+    ml_training_consent: bool = False
+    reminders_enabled: bool = False
+    onboarding_completed: bool = False
+
+
+class OAuthLoginRequest(BaseModel):
+    provider: str = Field(pattern=r"^(google|apple|facebook|instagram)$")
+    id_token: Optional[str] = Field(default=None, max_length=4096)
+    access_token: Optional[str] = Field(default=None, max_length=4096)
+    authorization_code: Optional[str] = Field(default=None, max_length=1024)
+    redirect_uri: Optional[str] = Field(default=None, max_length=512)
+    full_name: Optional[str] = Field(default=None, max_length=120)
+    fallback_email: Optional[str] = Field(default=None, max_length=255)
+    profile: Optional[OAuthOnboardingProfileInput] = None

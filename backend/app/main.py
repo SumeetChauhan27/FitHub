@@ -7,19 +7,34 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import func
+from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .database import Base, SessionLocal, engine, get_db
+from .engines.athlete_score import compute_fithub_athlete_score_and_digest
+from .engines.badges import build_badges_payload, ensure_badge_catalog, evaluate_and_award_badges
 from .engines.coach_ai import generate_coach_reply
+from .engines.consistency_challenge import (
+    build_consistency_challenge_payload,
+    claim_consistency_reward,
+    sync_consistency_challenge,
+    sync_promotional_entitlements,
+)
+from .engines.notifications import (
+    emit_notification_event,
+    evaluate_scheduled_notifications,
+    get_or_create_notification_prefs,
+    hash_device_token,
+)
 from .engines.nutrition_ai import (
     COUNTRY_NAMES,
     analyze_snap_plate,
     compute_calorie_equation,
     generate_personalized_diet_plan,
+    get_eating_out_guidance,
 )
 from .engines.gym_deals import compute_gym_deal_pricing, generate_pass_code, normalize_partner_code
 from .engines.payments import (
@@ -29,16 +44,32 @@ from .engines.payments import (
     verify_gateway_signature,
     verify_webhook_signature,
 )
+from .engines.oauth import list_oauth_provider_status, verify_oauth_credentials
 from .engines.physiology import MUSCLE_GROUPS, brzycki_1rm, compute_bmr_tdee_and_macros, compute_live_recovery_pct
-from .engines.workout_ai import SECTION_LABELS, build_training_sections, generate_adaptive_workout
+from .engines.workout_ai import SECTION_LABELS, build_training_sections, generate_adaptive_workout, validate_requested_training_scope
+from .engines.weight_planner import (
+    RULES_ENGINE_VERSION,
+    compute_ml_readiness_report,
+    create_versioned_weight_plan,
+    get_or_create_active_weight_plan,
+    process_workout_feedback_and_adapt,
+    restore_previous_weight_plan,
+    serialize_weight_plan,
+    skip_planned_session,
+    swap_exercise_in_session,
+    adapt_planned_session_transient,
+)
 from .models import (
     AiCoachMessage,
+    BadgeDefinition,
     BodyMeasurement,
     Challenge,
     ChallengeJoin,
     ClassBooking,
     CoachBooking,
     CommunityPost,
+    ConsistencyChallengeDay,
+    ConsistencyChallengeEnrollment,
     DailyHabit,
     Exercise,
     ExercisePersonalRecord,
@@ -50,15 +81,27 @@ from .models import (
     HumanCoach,
     MealLog,
     MuscleRecoveryState,
+    NotificationDeviceToken,
+    NotificationEvent,
+    NotificationPreference,
     PaymentMandate,
+    PaymentOrder,
     PaymentTransaction,
+    PaymentWebhookEvent,
+    PlanAdaptationEvent,
+    PlannedWorkoutSession,
+    PromotionalEntitlement,
     StudioClass,
     SubscriptionPlan,
     User,
+    UserBadge,
+    UserOAuthIdentity,
     UserProfile,
     UserSubscription,
     WomensWellnessLog,
+    WorkoutFeedbackEvent,
     WorkoutLog,
+    WorkoutPlan,
     WorkoutRoutine,
 )
 from .schemas import (
@@ -68,6 +111,7 @@ from .schemas import (
     CoachBookRequest,
     CoachChatRequest,
     CompleteWorkoutRequest,
+    ConsistencyChallengeStartRequest,
     CreatePostRequest,
     DietPlanRequest,
     GenerateWorkoutRequest,
@@ -81,6 +125,11 @@ from .schemas import (
     HabitUpdateRequest,
     LoginRequest,
     MealLogRequest,
+    NotificationDeviceInvalidateRequest,
+    NotificationDeviceRegisterRequest,
+    NotificationPreferenceUpdateRequest,
+    OAuthLoginRequest,
+    OAuthOnboardingProfileInput,
     ProfileUpdateRequest,
     RegisterRequest,
     SaveCustomRoutineRequest,
@@ -89,6 +138,8 @@ from .schemas import (
     StudioExerciseCreate,
     StudioFoodCreate,
     SubscriptionSwitchRequest,
+    SwapPlanExerciseRequest,
+    AdaptPlanSessionRequest,
     WomensWellnessRequest,
 )
 from .security import (
@@ -99,44 +150,143 @@ from .security import (
     require_studio_admin,
     verify_password,
 )
-from .seed import seed_fithub_if_empty
+from .seed import ensure_exercise_catalog, seed_fithub_if_empty
 
 settings = get_settings()
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ASSETS_DIR = WEB_DIR / "assets"
 
 
+LOCKED_PROFILE_FIELDS = ("gender", "biological_sex_ref", "body_type")
+
+
+def _ensure_sqlite_profile_columns() -> None:
+    if not str(engine.url).startswith("sqlite"):
+        return
+    insp = inspect(engine)
+    if "user_profiles" not in insp.get_table_names():
+        return
+    existing = {c["name"] for c in insp.get_columns("user_profiles")}
+    migrations = {
+        "onboarding_completed": "ALTER TABLE user_profiles ADD COLUMN onboarding_completed BOOLEAN DEFAULT 0",
+        "birth_month": "ALTER TABLE user_profiles ADD COLUMN birth_month INTEGER",
+        "birth_year": "ALTER TABLE user_profiles ADD COLUMN birth_year INTEGER",
+        "secondary_goals": "ALTER TABLE user_profiles ADD COLUMN secondary_goals JSON DEFAULT '[]'",
+        "focus_muscles": "ALTER TABLE user_profiles ADD COLUMN focus_muscles JSON DEFAULT '[]'",
+        "fitness_relationship": "ALTER TABLE user_profiles ADD COLUMN fitness_relationship VARCHAR(48) DEFAULT 'new'",
+        "training_journey": "ALTER TABLE user_profiles ADD COLUMN training_journey VARCHAR(64) DEFAULT 'ultimate_strength'",
+        "training_types": "ALTER TABLE user_profiles ADD COLUMN training_types JSON DEFAULT '[\"weight_training\"]'",
+        "movement_restrictions": "ALTER TABLE user_profiles ADD COLUMN movement_restrictions JSON DEFAULT '[]'",
+        "disliked_exercises": "ALTER TABLE user_profiles ADD COLUMN disliked_exercises JSON DEFAULT '[]'",
+        "personalization_consent": "ALTER TABLE user_profiles ADD COLUMN personalization_consent BOOLEAN DEFAULT 1",
+        "ml_training_consent": "ALTER TABLE user_profiles ADD COLUMN ml_training_consent BOOLEAN DEFAULT 0",
+        "reminders_enabled": "ALTER TABLE user_profiles ADD COLUMN reminders_enabled BOOLEAN DEFAULT 0",
+    }
+    with engine.begin() as conn:
+        for col, ddl in migrations.items():
+            if col not in existing:
+                conn.execute(text(ddl))
+        if "workout_logs" in insp.get_table_names():
+            wl_cols = {c["name"] for c in insp.get_columns("workout_logs")}
+            wl_migrations = {
+                "client_event_id": "ALTER TABLE workout_logs ADD COLUMN client_event_id VARCHAR(80)",
+                "plan_id": "ALTER TABLE workout_logs ADD COLUMN plan_id VARCHAR(64)",
+                "plan_version": "ALTER TABLE workout_logs ADD COLUMN plan_version INTEGER",
+                "completion_status": "ALTER TABLE workout_logs ADD COLUMN completion_status VARCHAR(24) DEFAULT 'completed'",
+                "difficulty_rating": "ALTER TABLE workout_logs ADD COLUMN difficulty_rating VARCHAR(24)",
+            }
+            for col, ddl in wl_migrations.items():
+                if col not in wl_cols:
+                    conn.execute(text(ddl))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_workout_client_event_idx ON workout_logs (user_id, client_event_id)"))
+
+
+def _compute_age_from_dob(birth_month: Optional[int], birth_year: Optional[int], fallback_age: int) -> int:
+    if not birth_year:
+        return fallback_age
+    today = dt.date.today()
+    age = today.year - birth_year
+    if birth_month and today.month < birth_month:
+        age -= 1
+    return max(13, min(100, age))
+
+
+def _assert_locked_fields_unchanged(prof: UserProfile, updates: dict) -> None:
+    if not prof.onboarding_completed:
+        return
+    for field in LOCKED_PROFILE_FIELDS:
+        if field not in updates or updates[field] is None:
+            continue
+        incoming = updates[field]
+        current = getattr(prof, field)
+        if str(incoming).strip().lower() != str(current).strip().lower():
+            raise HTTPException(
+                status_code=400,
+                detail=f"'{field}' is permanent and cannot be edited after onboarding is completed.",
+            )
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     get_settings()
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_profile_columns()
     db = SessionLocal()
     try:
         seed_fithub_if_empty(db)
+        ensure_badge_catalog(db)
+        ensure_exercise_catalog(db)
     finally:
         db.close()
     yield
 
 
+def configure_cors_and_security(fastapi_app: FastAPI, app_settings) -> None:
+    fastapi_app.add_middleware(
+        CORSMiddleware,
+        allow_origins=app_settings.cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Razorpay-Signature"],
+    )
+
+    @fastapi_app.exception_handler(HTTPException)
+    async def standardized_http_exception_handler(request: Request, exc: HTTPException):
+        import uuid
+
+        req_id = f"req_{uuid.uuid4().hex[:12]}"
+        msg = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        return JSONResponse(
+            status_code=exc.status_code,
+            headers=getattr(exc, "headers", None),
+            content={
+                "detail": exc.detail,
+                "error": {
+                    "code": f"HTTP_{exc.status_code}",
+                    "message": msg,
+                    "request_id": req_id,
+                },
+            },
+        )
+
+    @fastapi_app.middleware("http")
+    async def add_standard_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if (
+            get_settings().app_env == "production"
+            and (request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https")
+        ):
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return resp
+
+
 app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
 if ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-@app.middleware("http")
-async def add_standard_headers(request: Request, call_next):
-    resp = await call_next(request)
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
-    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    return resp
+configure_cors_and_security(app, settings)
 
 
 def _user_profile(db: Session, user_id: str) -> UserProfile:
@@ -468,6 +618,76 @@ def health(db: Session = Depends(get_db)):
     }
 
 
+def _provision_user_profile_and_defaults(
+    db: Session,
+    *,
+    user: User,
+    profile_cfg: RegisterRequest | OAuthOnboardingProfileInput,
+) -> UserProfile:
+    """Create initial UserProfile, Weight Training plan, subscription, recovery, and welcome message."""
+    first_name = (user.full_name.split() or ["Athlete"])[0]
+    bio_ref = profile_cfg.gender if profile_cfg.gender in ("male", "female") else "neutral"
+    resolved_age = _compute_age_from_dob(profile_cfg.birth_month, profile_cfg.birth_year, profile_cfg.age)
+    validated_types = validate_requested_training_scope(
+        section="all",
+        training_types=profile_cfg.training_types or ["weight_training"],
+    )
+    prof = UserProfile(
+        user_id=user.id,
+        country_code=profile_cfg.country_code.upper(),
+        gender=profile_cfg.gender,
+        biological_sex_ref=bio_ref,
+        body_type=profile_cfg.body_type,
+        diet_preference=profile_cfg.diet_preference,
+        allergies=[str(x).strip().lower() for x in (profile_cfg.allergies or []) if str(x).strip()],
+        age=resolved_age,
+        birth_month=profile_cfg.birth_month,
+        birth_year=profile_cfg.birth_year,
+        height_cm=profile_cfg.height_cm,
+        weight_kg=profile_cfg.weight_kg,
+        target_weight_kg=round(
+            profile_cfg.weight_kg - 3.0 if profile_cfg.primary_goal == "fat_loss" else profile_cfg.weight_kg + 2.0, 1
+        ),
+        fitness_level=profile_cfg.fitness_level,
+        primary_goal=profile_cfg.primary_goal,
+        activity_level=profile_cfg.activity_level,
+        training_location=profile_cfg.training_location,
+        available_equipment=profile_cfg.available_equipment or ["bodyweight"],
+        workout_days_per_week=profile_cfg.workout_days_per_week,
+        preferred_duration_min=profile_cfg.preferred_duration_min,
+        secondary_goals=profile_cfg.secondary_goals or [],
+        focus_muscles=profile_cfg.focus_muscles or [],
+        fitness_relationship=profile_cfg.fitness_relationship,
+        training_journey="ultimate_strength",
+        training_types=validated_types,
+        movement_restrictions=[str(x).strip().lower() for x in (profile_cfg.movement_restrictions or []) if str(x).strip()],
+        personalization_consent=bool(profile_cfg.personalization_consent),
+        ml_training_consent=bool(profile_cfg.ml_training_consent),
+        reminders_enabled=profile_cfg.reminders_enabled,
+        onboarding_completed=profile_cfg.onboarding_completed,
+    )
+    _sync_profile_targets(prof)
+    db.add(prof)
+    db.flush()
+    if profile_cfg.onboarding_completed:
+        get_or_create_active_weight_plan(db, user, prof)
+    db.add(UserSubscription(user_id=user.id, plan_id="plan-free", status="active"))
+    for m in MUSCLE_GROUPS:
+        db.add(MuscleRecoveryState(user_id=user.id, muscle_group=m, recovery_pct=98))
+    db.add(DailyHabit(user_id=user.id))
+    db.add(BodyMeasurement(user_id=user.id, weight_kg=profile_cfg.weight_kg))
+    db.add(
+        AiCoachMessage(
+            user_id=user.id,
+            sender="coach",
+            message=f"Welcome to FitHub, {first_name}! Ready with your {prof.country_code} {prof.diet_preference} plan.",
+            suggested_action="open_diet",
+        )
+    )
+    _activate_pending_gym_links(db, user)
+    return prof
+
+
 @app.post("/api/v1/auth/register", status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     email = payload.email.strip().lower()
@@ -475,7 +695,6 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="Email is already registered. Use Sign In instead.")
 
     safe_name = payload.full_name.strip() or "FitHub Member"
-    first_name = (safe_name.split() or ["Athlete"])[0]
     user = User(
         email=email,
         password_hash=hash_password(payload.password),
@@ -487,36 +706,104 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.add(user)
     db.flush()
 
-    bio_ref = payload.gender if payload.gender in ("male", "female") else "neutral"
-    prof = UserProfile(
-        user_id=user.id,
-        country_code=payload.country_code.upper(),
-        gender=payload.gender,
-        biological_sex_ref=bio_ref,
-        body_type=payload.body_type,
-        diet_preference=payload.diet_preference,
-        age=payload.age,
-        height_cm=payload.height_cm,
-        weight_kg=payload.weight_kg,
-        target_weight_kg=round(payload.weight_kg - 3.0 if payload.primary_goal == "fat_loss" else payload.weight_kg + 2.0, 1),
-        fitness_level=payload.fitness_level,
-        primary_goal=payload.primary_goal,
-    )
-    _sync_profile_targets(prof)
-    db.add(prof)
-    db.add(UserSubscription(user_id=user.id, plan_id="plan-free", status="active"))
-    for m in MUSCLE_GROUPS:
-        db.add(MuscleRecoveryState(user_id=user.id, muscle_group=m, recovery_pct=98))
-    db.add(DailyHabit(user_id=user.id))
-    db.add(BodyMeasurement(user_id=user.id, weight_kg=payload.weight_kg))
-    db.add(AiCoachMessage(user_id=user.id, sender="coach", message=f"Welcome to FitHub, {first_name}! Ready with your {prof.country_code} {prof.diet_preference} plan.", suggested_action="open_diet"))
-    _activate_pending_gym_links(db, user)
+    prof = _provision_user_profile_and_defaults(db, user=user, profile_cfg=payload)
+    prof.disliked_exercises = [str(x).strip() for x in (payload.disliked_exercises or []) if str(x).strip()]
     if payload.gym_code and payload.gym_code.strip():
         _claim_gym_pass_for_user(db, user=user, pass_code=payload.gym_code)
     db.commit()
 
     token = create_access_token(user.id, user.email, user.role)
     return {"access_token": token, "user": {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role, "subscription_tier": user.subscription_tier}}
+
+
+@app.get("/api/v1/auth/oauth/providers")
+def oauth_providers():
+    return {"providers": list_oauth_provider_status(get_settings())}
+
+
+@app.post("/api/v1/auth/oauth/login")
+def oauth_login(payload: OAuthLoginRequest, db: Session = Depends(get_db)):
+    import secrets
+
+    current_settings = get_settings()
+    claims = verify_oauth_credentials(
+        settings=current_settings,
+        provider=payload.provider,
+        id_token=payload.id_token,
+        access_token=payload.access_token,
+        authorization_code=payload.authorization_code,
+        redirect_uri=payload.redirect_uri,
+        full_name=payload.full_name,
+        fallback_email=payload.fallback_email,
+    )
+
+    identity = (
+        db.query(UserOAuthIdentity)
+        .filter(
+            UserOAuthIdentity.provider == claims.provider,
+            UserOAuthIdentity.provider_subject == claims.subject,
+        )
+        .first()
+    )
+
+    is_new_user = False
+    user: User | None = db.query(User).filter(User.id == identity.user_id).first() if identity else None
+
+    if not user and claims.email and claims.email_verified:
+        user = db.query(User).filter(func.lower(User.email) == claims.email).first()
+        if user and not identity:
+            identity = UserOAuthIdentity(
+                user_id=user.id,
+                provider=claims.provider,
+                provider_subject=claims.subject,
+                email=claims.email,
+            )
+            db.add(identity)
+            db.flush()
+
+    if not user:
+        is_new_user = True
+        safe_name = (payload.full_name or claims.full_name or "FitHub Athlete").strip() or "FitHub Athlete"
+        user_email = claims.email if (claims.email and claims.email_verified) else f"{claims.provider}_{claims.subject}@oauth.fithub.local"
+        if db.query(User).filter(func.lower(User.email) == user_email).first():
+            user_email = f"{claims.provider}_{claims.subject}_{secrets.token_hex(3)}@oauth.fithub.local"
+        user = User(
+            email=user_email,
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            full_name=safe_name,
+            role="member",
+            subscription_tier="free",
+            grow_coins=150,
+        )
+        db.add(user)
+        db.flush()
+        db.add(
+            UserOAuthIdentity(
+                user_id=user.id,
+                provider=claims.provider,
+                provider_subject=claims.subject,
+                email=claims.email,
+            )
+        )
+        prof_cfg = payload.profile or OAuthOnboardingProfileInput(onboarding_completed=False)
+        _provision_user_profile_and_defaults(db, user=user, profile_cfg=prof_cfg)
+
+    prof = _user_profile(db, user.id)
+    db.commit()
+    token = create_access_token(user.id, user.email, user.role)
+    return {
+        "access_token": token,
+        "provider": claims.provider,
+        "is_new_user": is_new_user,
+        "onboarding_completed": bool(prof.onboarding_completed),
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "role": user.role,
+            "subscription_tier": user.subscription_tier,
+        },
+    }
 
 
 @app.post("/api/v1/auth/login")
@@ -588,6 +875,11 @@ def switch_subscription(payload: SubscriptionSwitchRequest, db: Session = Depend
     plan = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == payload.plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Subscription plan not found")
+    if plan.price_inr > 0 and user.role != "platform_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Upgrading to a paid tier requires verified payment checkout or a valid Gym Partner pass.",
+        )
     user.subscription_tier = plan.tier_code
     db.add(UserSubscription(user_id=user.id, plan_id=plan.id, status="active", provider="direct"))
     db.commit()
@@ -596,14 +888,15 @@ def switch_subscription(payload: SubscriptionSwitchRequest, db: Session = Depend
 
 @app.get("/api/v1/payments/status")
 def payment_status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    live_ready = bool(settings.razorpay_key_id and settings.razorpay_key_secret)
+    current_settings = get_settings()
+    live_ready = bool(current_settings.razorpay_key_id and current_settings.razorpay_key_secret)
     mandates = db.query(PaymentMandate).filter(PaymentMandate.user_id == user.id).order_by(PaymentMandate.created_at.desc()).limit(5).all()
     txns = db.query(PaymentTransaction).filter(PaymentTransaction.user_id == user.id).order_by(PaymentTransaction.created_at.desc()).limit(10).all()
     return {
         "gateway_mode": "live_razorpay" if live_ready else "sandbox_autopay",
-        "merchant_account": settings.merchant_account_label,
-        "monthly_inr": settings.pro_monthly_inr,
-        "yearly_inr": settings.pro_annual_inr,
+        "merchant_account": current_settings.merchant_account_label,
+        "monthly_inr": current_settings.pro_monthly_inr,
+        "yearly_inr": current_settings.pro_annual_inr,
         "gym_sponsorship": _active_gym_sponsorship_for_user(db, user),
         "mandates": [
             {
@@ -637,39 +930,70 @@ def payment_status(db: Session = Depends(get_db), user: User = Depends(get_curre
 
 @app.post("/api/v1/payments/checkout/create-order")
 def checkout_create_order(payload: CheckoutCreateOrderRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    current_settings = get_settings()
     plan = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == payload.plan_id).first()
     if not plan or plan.price_inr <= 0:
         raise HTTPException(status_code=400, detail="Select a paid Pro or Elite plan (₹99/mo or ₹1,099/yr)")
-    return create_checkout_order(
+    if current_settings.app_env in ("staging", "production") and not (current_settings.razorpay_key_id and current_settings.razorpay_key_secret):
+        raise HTTPException(status_code=503, detail="Live Razorpay credentials are required in staging and production")
+    order_payload = create_checkout_order(
         plan_id=plan.id,
         amount_inr=plan.price_inr,
         billing_cycle=plan.billing_cycle,
         user_id=user.id,
-        settings=settings,
+        settings=current_settings,
     )
+    db.add(
+        PaymentOrder(
+            id=order_payload["order_id"],
+            user_id=user.id,
+            plan_id=plan.id,
+            amount_inr=plan.price_inr,
+            payment_method=payload.payment_method,
+            status="created",
+        )
+    )
+    db.commit()
+    return order_payload
 
 
 @app.post("/api/v1/payments/checkout/verify")
 def checkout_verify(payload: CheckoutVerifyRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    current_settings = get_settings()
     plan = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == payload.plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Plan not found")
     if not payload.auto_debit_consent:
         raise HTTPException(status_code=400, detail="Auto-debit consent is required to activate recurring mandate")
-    if settings.razorpay_key_secret and not verify_gateway_signature(
-        order_id=payload.order_id,
-        payment_id=payload.payment_id,
-        signature=payload.signature,
-        secret=settings.razorpay_key_secret,
-    ):
-        raise HTTPException(status_code=400, detail="Payment signature verification failed")
+
+    order = db.query(PaymentOrder).filter(PaymentOrder.id == payload.order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Payment order not found; create an order before verification")
+    if order.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Payment order does not belong to the authenticated account")
+    if order.plan_id != plan.id:
+        raise HTTPException(status_code=400, detail="Payment order plan mismatch")
+    if order.status == "paid":
+        raise HTTPException(status_code=409, detail="Payment order has already been verified")
+
+    if current_settings.app_env in ("staging", "production") and not current_settings.razorpay_key_secret:
+        raise HTTPException(status_code=503, detail="RAZORPAY_KEY_SECRET must be configured in staging and production")
+
+    live_ready = bool(current_settings.razorpay_key_id and current_settings.razorpay_key_secret)
+    if current_settings.razorpay_key_secret:
+        if not verify_gateway_signature(
+            order_id=payload.order_id,
+            payment_id=payload.payment_id,
+            signature=payload.signature,
+            secret=current_settings.razorpay_key_secret,
+        ):
+            raise HTTPException(status_code=400, detail="Payment signature verification failed")
 
     # Deactivate older mandates cleanly
     for old_m in db.query(PaymentMandate).filter(PaymentMandate.user_id == user.id, PaymentMandate.status == "active").all():
         old_m.status = "replaced"
         old_m.auto_debit_enabled = False
 
-    live_ready = bool(settings.razorpay_key_id and settings.razorpay_key_secret)
     mandate = PaymentMandate(
         user_id=user.id,
         plan_id=plan.id,
@@ -679,7 +1003,7 @@ def checkout_verify(payload: CheckoutVerifyRequest, db: Session = Depends(get_db
         amount_inr=plan.price_inr,
         billing_cycle=plan.billing_cycle,
         auto_debit_enabled=True,
-        merchant_account=settings.merchant_account_label,
+        merchant_account=current_settings.merchant_account_label,
         status="active",
         next_debit_at=next_debit_timestamp(plan.billing_cycle),
     )
@@ -700,6 +1024,9 @@ def checkout_verify(payload: CheckoutVerifyRequest, db: Session = Depends(get_db
     )
     db.add(txn)
 
+    order.status = "paid"
+    order.gateway_payment_id = payload.payment_id
+    order.paid_at = dt.datetime.now(dt.timezone.utc)
     user.subscription_tier = plan.tier_code
     db.add(UserSubscription(user_id=user.id, plan_id=plan.id, status="active", provider=mandate.gateway))
     db.commit()
@@ -728,18 +1055,58 @@ def cancel_autopay_mandate(db: Session = Depends(get_db), user: User = Depends(g
 
 @app.post("/api/v1/payments/webhook")
 async def payment_webhook(request: Request, db: Session = Depends(get_db)):
+    import hashlib
+    import json
+
+    current_settings = get_settings()
     body = await request.body()
     sig = request.headers.get("X-Razorpay-Signature", "")
-    if not settings.razorpay_webhook_secret:
+    if not current_settings.razorpay_webhook_secret:
         raise HTTPException(status_code=503, detail="RAZORPAY_WEBHOOK_SECRET not configured on server")
-    if not verify_webhook_signature(body_bytes=body, signature=sig, webhook_secret=settings.razorpay_webhook_secret):
+    if not verify_webhook_signature(body_bytes=body, signature=sig, webhook_secret=current_settings.razorpay_webhook_secret):
         raise HTTPException(status_code=400, detail="Invalid webhook signature")
-    return {"status": "webhook_verified"}
+
+    try:
+        data = json.loads(body.decode("utf-8")) if body else {}
+    except Exception:
+        data = {}
+
+    event_id = (request.headers.get("X-Razorpay-Event-Id") or "").strip() or hashlib.sha256(body).hexdigest()
+    existing = db.query(PaymentWebhookEvent).filter(PaymentWebhookEvent.event_id == event_id).first()
+    if existing:
+        return {"status": "webhook_verified", "event_id": event_id, "duplicate_ignored": True}
+
+    event_type = str(data.get("event") or "unknown")
+    pay_entity = ((data.get("payload") or {}).get("payment") or {}).get("entity") or {}
+    order_id = str(pay_entity.get("order_id") or "")
+    if order_id:
+        order = db.query(PaymentOrder).filter(PaymentOrder.id == order_id).first()
+        if order:
+            if event_type in ("payment.captured", "subscription.charged"):
+                order.status = "paid"
+                u = db.query(User).filter(User.id == order.user_id).first()
+                pl = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == order.plan_id).first()
+                if u and pl:
+                    u.subscription_tier = pl.tier_code
+            elif event_type in ("refund.processed", "payment.failed"):
+                order.status = "refunded" if event_type == "refund.processed" else "failed"
+                u = db.query(User).filter(User.id == order.user_id).first()
+                if u and not _active_gym_sponsorship_for_user(db, u):
+                    u.subscription_tier = "free"
+
+    db.add(PaymentWebhookEvent(event_id=event_id, event_type=event_type, payload=data))
+    db.commit()
+    return {"status": "webhook_verified", "event_id": event_id, "event_type": event_type, "duplicate_ignored": False}
 
 
 @app.get("/api/v1/dashboard")
 def get_dashboard(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     prof = _user_profile(db, user.id)
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    sync_promotional_entitlements(db, user, now_utc=now_utc)
+    sync_consistency_challenge(db, user, prof, as_of_utc=now_utc)
+    db.commit()
+
     today = dt.date.today()
     today_start = dt.datetime.combine(today, dt.time.min, tzinfo=dt.timezone.utc)
     meals = db.query(MealLog).filter(MealLog.user_id == user.id, MealLog.logged_date == today).all()
@@ -800,7 +1167,23 @@ def get_dashboard(db: Session = Depends(get_db), user: User = Depends(get_curren
             "diet_preference": prof.diet_preference,
             "allergies": prof.allergies,
             "preferred_duration_min": prof.preferred_duration_min,
+            "workout_days_per_week": prof.workout_days_per_week,
             "water_target_ml": prof.water_target_ml,
+            "daily_calorie_target": prof.daily_calorie_target,
+            "onboarding_completed": prof.onboarding_completed,
+            "locked_fields": list(LOCKED_PROFILE_FIELDS) if prof.onboarding_completed else [],
+            "birth_month": prof.birth_month,
+            "birth_year": prof.birth_year,
+            "secondary_goals": prof.secondary_goals or [],
+            "focus_muscles": prof.focus_muscles or [],
+            "fitness_relationship": prof.fitness_relationship,
+            "training_journey": prof.training_journey,
+            "training_types": prof.training_types or [],
+            "movement_restrictions": prof.movement_restrictions or [],
+            "disliked_exercises": prof.disliked_exercises or [],
+            "personalization_consent": bool(prof.personalization_consent),
+            "ml_training_consent": bool(prof.ml_training_consent),
+            "reminders_enabled": prof.reminders_enabled,
         },
         "metabolic": bmr_calc,
         "calorie_balance": calorie_eq,
@@ -820,21 +1203,63 @@ def get_dashboard(db: Session = Depends(get_db), user: User = Depends(get_curren
             "comfort_mode": womens_log.comfort_mode,
             "notes": womens_log.notes,
         } if womens_log else None,
+        "badges_summary": build_badges_payload(db, user)["summary"],
+        "consistency_challenge": build_consistency_challenge_payload(db, user, prof, as_of_utc=now_utc),
+        "unread_notifications_count": db.query(NotificationEvent.id).filter(NotificationEvent.user_id == user.id, NotificationEvent.read_at.is_(None)).count(),
+        "active_weight_plan": serialize_weight_plan(db, user, get_or_create_active_weight_plan(db, user, prof)),
+        "athlete_score_summary": compute_fithub_athlete_score_and_digest(db, user=user, prof=prof, now_utc=now_utc),
     }
+
+
+@app.get("/api/v1/analytics/athlete-score")
+def get_athlete_score(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    return compute_fithub_athlete_score_and_digest(db, user=user, prof=prof)
 
 
 @app.patch("/api/v1/profile")
 def update_profile(payload: ProfileUpdateRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     prof = _user_profile(db, user.id)
-    for field, val in payload.model_dump(exclude_none=True).items():
+    updates = payload.model_dump(exclude_none=True)
+    _assert_locked_fields_unchanged(prof, updates)
+    if "training_types" in updates:
+        updates["training_types"] = validate_requested_training_scope(section="all", training_types=updates["training_types"])
+    complete_onboarding = updates.pop("complete_onboarding", None)
+    plan_affecting_keys = {"primary_goal", "fitness_level", "workout_days_per_week", "preferred_duration_min", "available_equipment", "movement_restrictions", "focus_muscles"}
+    plan_inputs_changed = False
+    for field, val in updates.items():
         if field == "country_code":
             val = val.upper()
         if field == "gender" and payload.biological_sex_ref is None:
             prof.biological_sex_ref = val if val in ("male", "female") else "neutral"
+        if field in plan_affecting_keys and getattr(prof, field, None) != val:
+            plan_inputs_changed = True
         setattr(prof, field, val)
+    if (payload.birth_year is not None or payload.birth_month is not None) and payload.age is None:
+        prof.age = _compute_age_from_dob(prof.birth_month, prof.birth_year, prof.age)
+    if complete_onboarding is True:
+        prof.onboarding_completed = True
+        get_or_create_active_weight_plan(db, user, prof)
+    elif plan_inputs_changed and prof.onboarding_completed:
+        create_versioned_weight_plan(
+            db=db,
+            user=user,
+            prof=prof,
+            trigger_type="profile_update",
+            reason="Updated Weight Training plan after meaningful profile, equipment, or schedule change.",
+        )
+    if payload.reminders_enabled is not None:
+        npref = get_or_create_notification_prefs(db, user, prof)
+        npref.master_enabled = payload.reminders_enabled
+        npref.updated_at = dt.datetime.now(dt.timezone.utc)
     calc = _sync_profile_targets(prof)
     db.commit()
-    return {"status": "updated", **calc}
+    return {
+        "status": "updated",
+        "onboarding_completed": prof.onboarding_completed,
+        "locked_fields": list(LOCKED_PROFILE_FIELDS) if prof.onboarding_completed else [],
+        **calc,
+    }
 
 
 @app.post("/api/v1/womens-wellness")
@@ -873,11 +1298,18 @@ def get_diet_plan(db: Session = Depends(get_db), user: User = Depends(get_curren
 def build_custom_diet_plan(payload: DietPlanRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     prof = _user_profile(db, user.id)
     if payload.save_to_profile:
+        _assert_locked_fields_unchanged(
+            prof,
+            {
+                "gender": payload.gender,
+                "body_type": payload.body_type.lower() if payload.body_type else None,
+            },
+        )
         if payload.country_code:
             prof.country_code = payload.country_code.upper()
         if payload.diet_type:
             prof.diet_preference = payload.diet_type.lower()
-        if payload.body_type:
+        if payload.body_type and not prof.onboarding_completed:
             prof.body_type = payload.body_type.lower()
         if payload.weight_kg is not None:
             prof.weight_kg = payload.weight_kg
@@ -885,7 +1317,7 @@ def build_custom_diet_plan(payload: DietPlanRequest, db: Session = Depends(get_d
             prof.height_cm = payload.height_cm
         if payload.age is not None:
             prof.age = payload.age
-        if payload.gender:
+        if payload.gender and not prof.onboarding_completed:
             prof.gender = payload.gender
             prof.biological_sex_ref = payload.gender if payload.gender in ("male", "female") else "neutral"
         if payload.primary_goal:
@@ -912,6 +1344,23 @@ def build_custom_diet_plan(payload: DietPlanRequest, db: Session = Depends(get_d
     )
 
 
+@app.get("/api/v1/diet/eating-out")
+def diet_eating_out(
+    category: Optional[str] = Query(default=None),
+    diet_type: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    prof = _user_profile(db, user.id)
+    cat_clean = category.strip().lower() if category and category.strip().lower() != "all" else None
+    return get_eating_out_guidance(
+        diet_type=(diet_type or prof.diet_preference or "veg").lower(),
+        primary_goal=prof.primary_goal or "recomposition",
+        allergies=prof.allergies or [],
+        category=cat_clean,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Dedicated Training Sections (Heavy Weight | Yoga | Cardio/HIIT | Bodyweight)
 # ---------------------------------------------------------------------------
@@ -935,6 +1384,7 @@ def generate_workout(payload: GenerateWorkoutRequest, db: Session = Depends(get_
         recovery_rows=rec_rows,
         womens_log=womens_log,
         section=payload.section,
+        training_types=payload.training_types,
         mood_or_adapt=payload.mood_or_adapt,
         target_duration_min=payload.target_duration_min,
         focus_muscles=payload.focus_muscles,
@@ -944,43 +1394,84 @@ def generate_workout(payload: GenerateWorkoutRequest, db: Session = Depends(get_
 @app.post("/api/v1/workouts/complete")
 def complete_workout(payload: CompleteWorkoutRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     prof = _user_profile(db, user.id)
+    if payload.client_event_id:
+        existing_w = (
+            db.query(WorkoutLog)
+            .filter(WorkoutLog.user_id == user.id, WorkoutLog.client_event_id == payload.client_event_id.strip())
+            .first()
+        )
+        if existing_w:
+            return {
+                "status": "completed",
+                "duplicate_ignored": True,
+                "workout_id": existing_w.id,
+                "calories_burned": existing_w.calories_burned,
+                "total_volume_kg": existing_w.total_volume_kg,
+                "is_pr_achieved": existing_w.is_pr_achieved,
+                "grow_coins_earned": 0,
+                "new_streak_days": user.current_streak_days,
+                "unlocked_badges": [],
+            }
     total_vol = 0.0
     muscles_worked: set[str] = set()
     pr_unlocked = False
     now = dt.datetime.now(dt.timezone.utc)
 
-    for s in payload.sets:
-        total_vol += round(s.weight_kg * s.reps, 1)
-        muscles_worked.add(s.muscle_group)
-        est_1rm = brzycki_1rm(s.weight_kg, s.reps)
-        if s.weight_kg > 0:
-            existing_pr = db.query(ExercisePersonalRecord).filter(
-                ExercisePersonalRecord.user_id == user.id,
-                ExercisePersonalRecord.exercise_name == s.exercise_name,
-            ).first()
-            if not existing_pr:
-                db.add(ExercisePersonalRecord(user_id=user.id, exercise_name=s.exercise_name, best_weight_kg=s.weight_kg, best_reps=s.reps, estimated_1rm_kg=est_1rm))
-                pr_unlocked = True
-            elif est_1rm > existing_pr.estimated_1rm_kg:
-                existing_pr.best_weight_kg = s.weight_kg
-                existing_pr.best_reps = s.reps
-                existing_pr.estimated_1rm_kg = est_1rm
-                existing_pr.achieved_at = now
-                pr_unlocked = True
+    if payload.completion_status != "skipped":
+        pr_cache: dict[str, ExercisePersonalRecord] = {}
+        for s in payload.sets:
+            total_vol += round(s.weight_kg * s.reps, 1)
+            muscles_worked.add(s.muscle_group)
+            est_1rm = brzycki_1rm(s.weight_kg, s.reps)
+            if s.weight_kg > 0:
+                existing_pr = pr_cache.get(s.exercise_name)
+                if existing_pr is None:
+                    existing_pr = db.query(ExercisePersonalRecord).filter(
+                        ExercisePersonalRecord.user_id == user.id,
+                        ExercisePersonalRecord.exercise_name == s.exercise_name,
+                    ).first()
+                    if existing_pr is not None:
+                        pr_cache[s.exercise_name] = existing_pr
+                if existing_pr is None:
+                    new_pr = ExercisePersonalRecord(user_id=user.id, exercise_name=s.exercise_name, best_weight_kg=s.weight_kg, best_reps=s.reps, estimated_1rm_kg=est_1rm, achieved_at=now)
+                    db.add(new_pr)
+                    pr_cache[s.exercise_name] = new_pr
+                    pr_unlocked = True
+                elif est_1rm > existing_pr.estimated_1rm_kg:
+                    existing_pr.best_weight_kg = s.weight_kg
+                    existing_pr.best_reps = s.reps
+                    existing_pr.estimated_1rm_kg = est_1rm
+                    existing_pr.achieved_at = now
+                    pr_unlocked = True
 
-    if not muscles_worked:
-        muscles_worked.add("Core")
+        if not muscles_worked:
+            muscles_worked.add("Core")
 
-    for mg in muscles_worked:
-        m_row = db.query(MuscleRecoveryState).filter(MuscleRecoveryState.user_id == user.id, MuscleRecoveryState.muscle_group == mg).first()
-        if m_row:
-            m_row.recovery_pct = max(35, m_row.recovery_pct - 34)
-            m_row.weekly_sets += max(1, len([s for s in payload.sets if s.muscle_group == mg]))
-            m_row.last_trained_at = now
+        for mg in muscles_worked:
+            m_row = db.query(MuscleRecoveryState).filter(MuscleRecoveryState.user_id == user.id, MuscleRecoveryState.muscle_group == mg).first()
+            if m_row:
+                m_row.recovery_pct = max(35, m_row.recovery_pct - 34)
+                m_row.weekly_sets += max(1, len([s for s in payload.sets if s.muscle_group == mg]))
+                m_row.last_trained_at = now
 
-    calories = max(80, int(round(payload.duration_min * 7.4 * (prof.weight_kg / 70.0))))
+    day_start = dt.datetime(now.year, now.month, now.day, tzinfo=dt.timezone.utc)
+    day_end = day_start + dt.timedelta(days=1)
+    already_worked_out_today = (
+        db.query(WorkoutLog.id)
+        .filter(
+            WorkoutLog.user_id == user.id,
+            WorkoutLog.logged_at >= day_start,
+            WorkoutLog.logged_at < day_end,
+            WorkoutLog.completion_status != "skipped",
+        )
+        .first()
+        is not None
+    )
+
+    calories = 0 if payload.completion_status == "skipped" else max(80, int(round(payload.duration_min * 7.4 * (prof.weight_kg / 70.0))))
     wlog = WorkoutLog(
         user_id=user.id,
+        client_event_id=payload.client_event_id.strip() if payload.client_event_id else None,
         routine_title=payload.routine_title,
         category=payload.category,
         duration_min=payload.duration_min,
@@ -993,28 +1484,179 @@ def complete_workout(payload: CompleteWorkoutRequest, db: Session = Depends(get_
         sets_detail=[s.model_dump() for s in payload.sets],
     )
     db.add(wlog)
-    user.current_streak_days += 1
-    user.longest_streak_days = max(user.longest_streak_days, user.current_streak_days)
-    coins_earned = 45 if pr_unlocked else 30
-    user.grow_coins += coins_earned
+    db.flush()
 
-    if payload.share_to_feed:
-        badge = f"NEW PR · {int(total_vol)}kg vol" if pr_unlocked else f"{payload.duration_min}m · {calories} kcal"
-        db.add(CommunityPost(user_id=user.id, author_name=user.full_name.split(" (")[0], post_type="workout", caption=f"Finished {payload.routine_title}!", metric_badge=badge, kudos_count=1))
+    adaptation_event = process_workout_feedback_and_adapt(
+        db=db,
+        user=user,
+        prof=prof,
+        workout_log=wlog,
+        planned_session_id=payload.planned_session_id,
+        completion_status=payload.completion_status,
+        difficulty_rating=payload.difficulty_rating,
+        pain_flagged=payload.pain_flagged,
+        flagged_exercise_id=payload.flagged_exercise_id,
+        pain_area=payload.pain_area,
+        feedback_notes=payload.feedback_notes,
+    )
 
-    for j in db.query(ChallengeJoin).filter(ChallengeJoin.user_id == user.id).all():
-        j.progress += 1
+    if payload.completion_status != "skipped":
+        if not already_worked_out_today:
+            user.current_streak_days += 1
+            user.longest_streak_days = max(user.longest_streak_days, user.current_streak_days)
+        coins_earned = 45 if pr_unlocked else 30
+        user.grow_coins += coins_earned
+
+        if payload.share_to_feed:
+            badge = f"NEW PR · {int(total_vol)}kg vol" if pr_unlocked else f"{payload.duration_min}m · {calories} kcal"
+            db.add(CommunityPost(user_id=user.id, author_name=user.full_name.split(" (")[0], post_type="workout", caption=f"Finished {payload.routine_title}!", metric_badge=badge, kudos_count=1))
+
+        joins = (
+            db.query(ChallengeJoin, Challenge)
+            .join(Challenge, ChallengeJoin.challenge_id == Challenge.id)
+            .filter(ChallengeJoin.user_id == user.id)
+            .all()
+        )
+        for j, ch in joins:
+            if ch.target_metric == "workouts":
+                j.progress += 1
+    else:
+        coins_earned = 0
+
+    db.flush()
+    c90_enrollment, c90_completed = sync_consistency_challenge(db, user, prof, as_of_utc=now)
+    unlocked_badges = evaluate_and_award_badges(
+        db,
+        user,
+        source_event_id=wlog.id,
+        challenge_id=c90_enrollment.id if c90_enrollment else None,
+    )
+
+    npref = get_or_create_notification_prefs(db, user, prof)
+    if pr_unlocked:
+        emit_notification_event(
+            db,
+            user=user,
+            pref=npref,
+            dedupe_key=f"pr:{wlog.id}",
+            category="pr_milestone",
+            title="New personal record!",
+            body_private=f"You unlocked a verified personal record in {payload.routine_title}.",
+            body_redacted="You beat a previous best on FitHub.",
+            deep_link_tab="train",
+            deep_link_target="workout_history",
+            now_utc=now,
+        )
+    total_workouts = db.query(WorkoutLog.id).filter(WorkoutLog.user_id == user.id).count()
+    if total_workouts in (10, 25, 50, 100):
+        emit_notification_event(
+            db,
+            user=user,
+            pref=npref,
+            dedupe_key=f"workout_milestone:{total_workouts}",
+            category="pr_milestone",
+            title=f"{total_workouts} workouts completed!",
+            body_private=f"Your {total_workouts}th completed workout is logged — consistency is adding up.",
+            body_redacted="You reached a verified training milestone on FitHub.",
+            deep_link_tab="profile",
+            deep_link_target="badges",
+            now_utc=now,
+        )
+    if c90_completed and c90_enrollment:
+        emit_notification_event(
+            db,
+            user=user,
+            pref=npref,
+            dedupe_key=f"c90_reward_ready:{c90_enrollment.id}",
+            category="reward_status",
+            title="Your 90-day challenge reward is ready to claim.",
+            body_private="You completed all 90 days! Claim your 30 days of FitHub Pro free in Profile.",
+            body_redacted="A FitHub challenge reward is ready to claim.",
+            deep_link_tab="profile",
+            deep_link_target="challenge_90",
+            now_utc=now,
+        )
 
     db.commit()
     return {
         "status": "completed",
+        "duplicate_ignored": False,
         "workout_id": wlog.id,
         "calories_burned": calories,
         "total_volume_kg": round(total_vol, 1),
         "is_pr_achieved": pr_unlocked,
         "grow_coins_earned": coins_earned,
         "new_streak_days": user.current_streak_days,
+        "unlocked_badges": unlocked_badges,
+        "plan_adapted": adaptation_event is not None,
+        "adaptation_reason": adaptation_event.reason if adaptation_event else None,
     }
+
+
+@app.get("/api/v1/plans/weight-training/active")
+def get_active_weight_plan(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    plan = get_or_create_active_weight_plan(db, user, prof)
+    db.commit()
+    return serialize_weight_plan(db, user, plan)
+
+
+@app.post("/api/v1/plans/weight-training/sessions/{session_id}/skip")
+def skip_weight_plan_session(session_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    out = skip_planned_session(db, user, prof, session_id)
+    db.commit()
+    return out
+
+
+@app.post("/api/v1/plans/weight-training/swap-exercise")
+def swap_weight_plan_exercise(
+    payload: SwapPlanExerciseRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    prof = _user_profile(db, user.id)
+    out = swap_exercise_in_session(
+        db,
+        user,
+        prof,
+        session_id=payload.session_id,
+        exercise_id=payload.exercise_id,
+        mark_disliked=payload.mark_disliked,
+        reason=payload.reason,
+    )
+    db.commit()
+    return out
+
+
+@app.post("/api/v1/plans/weight-training/restore")
+def restore_weight_plan(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    restored = restore_previous_weight_plan(db, user)
+    db.commit()
+    return serialize_weight_plan(db, user, restored)
+
+
+@app.post("/api/v1/plans/weight-training/sessions/{session_id}/adapt")
+def adapt_weight_plan_session(
+    session_id: str,
+    payload: AdaptPlanSessionRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    prof = _user_profile(db, user.id)
+    return adapt_planned_session_transient(
+        db,
+        user,
+        prof,
+        session_id=session_id,
+        mode=payload.mode,
+        excluded_muscles=payload.excluded_muscles,
+    )
+
+
+@app.get("/api/v1/ml/readiness")
+def get_ml_readiness(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    return compute_ml_readiness_report(db)
 
 
 @app.get("/api/v1/workouts/history")
@@ -1103,6 +1745,8 @@ def log_gps_activity(payload: GpsActivityRequest, db: Session = Depends(get_db),
     if payload.share_to_feed:
         db.add(CommunityPost(user_id=user.id, author_name=user.full_name.split(" (")[0], post_type="gps", caption=f"Completed {payload.title} ({payload.segment_name})", metric_badge=f"{act.distance_km} km · {pace} min/km", kudos_count=1))
 
+    db.flush()
+    evaluate_and_award_badges(db, user, source_event_id=act.id)
     db.commit()
     return {"id": act.id, "avg_pace_min_km": pace, "calories_burned": kcal, "is_pr": is_pr}
 
@@ -1181,6 +1825,8 @@ def log_meal(payload: MealLogRequest, db: Session = Depends(get_db), user: User 
     ml = MealLog(user_id=user.id, meal_slot=payload.meal_slot, food_name=payload.food_name, servings=payload.servings, calories_kcal=int(round(payload.calories_kcal * payload.servings)), protein_g=round(payload.protein_g * payload.servings, 1), carbs_g=round(payload.carbs_g * payload.servings, 1), fat_g=round(payload.fat_g * payload.servings, 1), source_method=payload.source_method, logged_date=dt.date.today())
     db.add(ml)
     user.grow_coins += 10
+    db.flush()
+    evaluate_and_award_badges(db, user, source_event_id=ml.id)
     db.commit()
     return {"id": ml.id, "calories_kcal": ml.calories_kcal}
 
@@ -1299,6 +1945,8 @@ def get_community(db: Session = Depends(get_db), user: User = Depends(get_curren
 def create_post(payload: CreatePostRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     post = CommunityPost(user_id=user.id, author_name=user.full_name.split(" (")[0], post_type=payload.post_type, caption=payload.caption, metric_badge=payload.metric_badge or "FitHub Tribe", kudos_count=1)
     db.add(post)
+    db.flush()
+    evaluate_and_award_badges(db, user, source_event_id=post.id)
     db.commit()
     return {"id": post.id}
 
@@ -1322,10 +1970,261 @@ def join_challenge(challenge_id: str, db: Session = Depends(get_db), user: User 
     if ch.is_premium and user.subscription_tier == "free":
         raise HTTPException(status_code=402, detail="This premium challenge requires FitHub Pro")
     if not db.query(ChallengeJoin).filter(ChallengeJoin.challenge_id == challenge_id, ChallengeJoin.user_id == user.id).first():
-        db.add(ChallengeJoin(challenge_id=challenge_id, user_id=user.id, progress=1))
+        cj = ChallengeJoin(challenge_id=challenge_id, user_id=user.id, progress=1)
+        db.add(cj)
         user.grow_coins += 25
+        db.flush()
+        evaluate_and_award_badges(db, user, source_event_id=cj.id)
         db.commit()
     return {"status": "joined", "challenge": ch.title}
+
+
+# ---------------------------------------------------------------------------
+# Phase 3-5: Five-Category Badges, 90-Day Consistency Challenge & Notifications
+# ---------------------------------------------------------------------------
+
+@app.get("/api/v1/badges")
+def get_badges(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    sync_consistency_challenge(db, user, prof)
+    evaluate_and_award_badges(db, user)
+    db.commit()
+    return build_badges_payload(db, user)
+
+
+@app.get("/api/v1/challenges/consistency-90")
+def get_consistency_90_status(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    payload = build_consistency_challenge_payload(db, user, prof)
+    db.commit()
+    return payload
+
+
+@app.post("/api/v1/challenges/consistency-90/start")
+def start_consistency_90_challenge(
+    payload: ConsistencyChallengeStartRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from .engines.consistency_challenge import to_local_date
+
+    prof = _user_profile(db, user.id)
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    existing, _ = sync_consistency_challenge(db, user, prof, as_of_utc=now_utc)
+    if existing and existing.status == "active" and not payload.restart:
+        db.commit()
+        return build_consistency_challenge_payload(db, user, prof, as_of_utc=now_utc)
+    if existing and existing.status == "completed":
+        db.commit()
+        return build_consistency_challenge_payload(db, user, prof, as_of_utc=now_utc)
+    if existing and existing.status == "active" and payload.restart:
+        existing.status = "failed"
+        existing.failure_reason = "Restarted by user."
+
+    start_date = to_local_date(now_utc, payload.timezone_name)
+    enr = ConsistencyChallengeEnrollment(
+        user_id=user.id,
+        start_date=start_date,
+        timezone_name=payload.timezone_name.strip() or "UTC",
+        planned_workouts_per_week=max(1, min(7, int(prof.workout_days_per_week or 4))),
+        status="active",
+    )
+    db.add(enr)
+    db.flush()
+    sync_consistency_challenge(db, user, prof, as_of_utc=now_utc)
+    evaluate_and_award_badges(db, user, source_event_id=enr.id)
+    db.commit()
+    return build_consistency_challenge_payload(db, user, prof, as_of_utc=now_utc)
+
+
+@app.post("/api/v1/challenges/consistency-90/claim-reward")
+def claim_consistency_90_reward(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    sync_consistency_challenge(db, user, prof, as_of_utc=now_utc)
+    promo = claim_consistency_reward(db, user, now_utc=now_utc)
+    npref = get_or_create_notification_prefs(db, user, prof)
+    emit_notification_event(
+        db,
+        user=user,
+        pref=npref,
+        dedupe_key=f"c90_reward_active:{promo.id}",
+        category="reward_status",
+        title="30 days of FitHub Pro is active!",
+        body_private=f"Your 90-day Consistency Challenge Pro reward is active until {promo.expires_at.date().isoformat() if promo.expires_at else '30 days'}.",
+        body_redacted="Your FitHub Pro challenge reward is now active.",
+        deep_link_tab="profile",
+        deep_link_target="challenge_90",
+        now_utc=now_utc,
+    )
+    db.commit()
+    return {
+        "status": "reward_claimed",
+        "subscription_tier": user.subscription_tier,
+        "entitlement": {
+            "id": promo.id,
+            "tier_code": promo.tier_code,
+            "status": promo.status,
+            "duration_days": promo.duration_days,
+            "starts_at": promo.starts_at.isoformat() if promo.starts_at else None,
+            "expires_at": promo.expires_at.isoformat() if promo.expires_at else None,
+        },
+    }
+
+
+def _serialize_notification_prefs(pref: NotificationPreference) -> dict:
+    return {
+        "master_enabled": pref.master_enabled,
+        "workout_reminders_enabled": pref.workout_reminders_enabled,
+        "pr_milestones_enabled": pref.pr_milestones_enabled,
+        "challenge_activity_enabled": pref.challenge_activity_enabled,
+        "weekly_recap_enabled": pref.weekly_recap_enabled,
+        "reward_alerts_enabled": pref.reward_alerts_enabled,
+        "lock_screen_private_details": pref.lock_screen_private_details,
+        "reminder_hour": pref.reminder_hour,
+        "reminder_minute": pref.reminder_minute,
+        "quiet_hours_start": pref.quiet_hours_start,
+        "quiet_hours_end": pref.quiet_hours_end,
+        "timezone_name": pref.timezone_name,
+        "os_permission_status": pref.os_permission_status,
+        "remote_push_capability": {
+            "local_notifications_supported": True,
+            "remote_push_configured": False,
+            "remote_push_status": "planned_provider_not_configured",
+        },
+    }
+
+
+@app.get("/api/v1/notifications/preferences")
+def get_notification_preferences(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    pref = get_or_create_notification_prefs(db, user, prof)
+    db.commit()
+    return _serialize_notification_prefs(pref)
+
+
+@app.patch("/api/v1/notifications/preferences")
+def update_notification_preferences(
+    payload: NotificationPreferenceUpdateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    prof = _user_profile(db, user.id)
+    pref = get_or_create_notification_prefs(db, user, prof)
+    updates = payload.model_dump(exclude_none=True)
+    for k, v in updates.items():
+        setattr(pref, k, v)
+    pref.updated_at = dt.datetime.now(dt.timezone.utc)
+    if "master_enabled" in updates:
+        prof.reminders_enabled = bool(updates["master_enabled"])
+    db.commit()
+    return _serialize_notification_prefs(pref)
+
+
+@app.get("/api/v1/notifications")
+def list_notifications(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    pref = get_or_create_notification_prefs(db, user, prof)
+    events = (
+        db.query(NotificationEvent)
+        .filter(NotificationEvent.user_id == user.id)
+        .order_by(NotificationEvent.created_at.desc())
+        .limit(40)
+        .all()
+    )
+    unread_count = db.query(NotificationEvent.id).filter(NotificationEvent.user_id == user.id, NotificationEvent.read_at.is_(None)).count()
+    active_tokens = db.query(NotificationDeviceToken).filter(NotificationDeviceToken.user_id == user.id, NotificationDeviceToken.is_active == True).all()  # noqa: E712
+    return {
+        "preferences": _serialize_notification_prefs(pref),
+        "unread_count": unread_count,
+        "registered_devices": [
+            {"id": t.id, "platform": t.platform, "token_preview": t.token_preview, "is_active": t.is_active}
+            for t in active_tokens
+        ],
+        "events": [
+            {
+                "id": ev.id,
+                "category": ev.category,
+                "title": ev.title,
+                "body": ev.body,
+                "deep_link_tab": ev.deep_link_tab,
+                "deep_link_target": ev.deep_link_target,
+                "delivery_status": ev.delivery_status,
+                "read_at": ev.read_at.isoformat() if ev.read_at else None,
+                "created_at": ev.created_at.isoformat(),
+            }
+            for ev in events
+        ],
+    }
+
+
+@app.post("/api/v1/notifications/evaluate")
+def evaluate_notifications_endpoint(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    prof = _user_profile(db, user.id)
+    res = evaluate_scheduled_notifications(db, user=user, prof=prof)
+    db.commit()
+    return res
+
+
+@app.post("/api/v1/notifications/{event_id}/read")
+def mark_notification_read(event_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    ev = db.query(NotificationEvent).filter(NotificationEvent.id == event_id, NotificationEvent.user_id == user.id).first()
+    if not ev:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    if ev.read_at is None:
+        ev.read_at = dt.datetime.now(dt.timezone.utc)
+        db.commit()
+    return {"status": "read", "id": ev.id}
+
+
+@app.post("/api/v1/notifications/devices/register")
+def register_notification_device(
+    payload: NotificationDeviceRegisterRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    token_hash, token_preview = hash_device_token(payload.device_token)
+    row = (
+        db.query(NotificationDeviceToken)
+        .filter(NotificationDeviceToken.user_id == user.id, NotificationDeviceToken.token_hash == token_hash)
+        .first()
+    )
+    now = dt.datetime.now(dt.timezone.utc)
+    if not row:
+        row = NotificationDeviceToken(
+            user_id=user.id,
+            platform=payload.platform,
+            token_hash=token_hash,
+            token_preview=token_preview,
+            is_active=True,
+            last_seen_at=now,
+        )
+        db.add(row)
+    else:
+        row.platform = payload.platform
+        row.is_active = True
+        row.invalidated_reason = None
+        row.last_seen_at = now
+    db.commit()
+    return {"id": row.id, "platform": row.platform, "token_preview": row.token_preview, "is_active": row.is_active}
+
+
+@app.post("/api/v1/notifications/devices/invalidate")
+def invalidate_notification_devices(
+    payload: NotificationDeviceInvalidateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    q = db.query(NotificationDeviceToken).filter(NotificationDeviceToken.user_id == user.id, NotificationDeviceToken.is_active == True)  # noqa: E712
+    if payload.device_token:
+        token_hash, _ = hash_device_token(payload.device_token)
+        q = q.filter(NotificationDeviceToken.token_hash == token_hash)
+    rows = q.all()
+    for r in rows:
+        r.is_active = False
+        r.invalidated_reason = payload.reason
+    db.commit()
+    return {"invalidated_count": len(rows)}
 
 
 @app.get("/api/v1/studio/overview")
@@ -1812,6 +2711,148 @@ def studio_add_class(payload: StudioClassCreate, db: Session = Depends(get_db), 
     db.add(sc)
     db.commit()
     return {"id": sc.id, "title": sc.title}
+
+
+@app.get("/api/v1/account/export")
+def export_own_account_data(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """DPDP self-service JSON export strictly scoped to current authenticated user."""
+    prof = _user_profile(db, user.id)
+    plans = db.query(WorkoutPlan).filter(WorkoutPlan.user_id == user.id).order_by(WorkoutPlan.version.desc()).all()
+    workouts = db.query(WorkoutLog).filter(WorkoutLog.user_id == user.id).order_by(WorkoutLog.logged_at.desc()).limit(250).all()
+    feedbacks = db.query(WorkoutFeedbackEvent).filter(WorkoutFeedbackEvent.user_id == user.id).order_by(WorkoutFeedbackEvent.created_at.desc()).limit(250).all()
+    meals = db.query(MealLog).filter(MealLog.user_id == user.id).order_by(MealLog.created_at.desc()).limit(250).all()
+    habits = db.query(DailyHabit).filter(DailyHabit.user_id == user.id).order_by(DailyHabit.habit_date.desc()).limit(180).all()
+    measurements = db.query(BodyMeasurement).filter(BodyMeasurement.user_id == user.id).order_by(BodyMeasurement.measured_at.desc()).limit(180).all()
+    badges = db.query(UserBadge).filter(UserBadge.user_id == user.id).all()
+    enrollments = db.query(ConsistencyChallengeEnrollment).filter(ConsistencyChallengeEnrollment.user_id == user.id).all()
+    notif_prefs = db.query(NotificationPreference).filter(NotificationPreference.user_id == user.id).first()
+
+    return {
+        "schema_version": "fithub-dpdp-export-v1",
+        "exported_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "account": {
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "role": user.role,
+            "subscription_tier": user.subscription_tier,
+            "grow_coins": user.grow_coins,
+            "current_streak_days": user.current_streak_days,
+            "longest_streak_days": user.longest_streak_days,
+            "created_at": user.created_at.isoformat() if user.created_at else None,
+        },
+        "profile": {
+            "country_code": prof.country_code,
+            "gender": prof.gender,
+            "body_type": prof.body_type,
+            "age": prof.age,
+            "height_cm": prof.height_cm,
+            "weight_kg": prof.weight_kg,
+            "target_weight_kg": prof.target_weight_kg,
+            "fitness_level": prof.fitness_level,
+            "primary_goal": prof.primary_goal,
+            "diet_preference": prof.diet_preference,
+            "allergies": prof.allergies or [],
+            "training_types": prof.training_types or [],
+            "available_equipment": prof.available_equipment or [],
+            "movement_restrictions": prof.movement_restrictions or [],
+            "workout_days_per_week": prof.workout_days_per_week,
+            "preferred_duration_min": prof.preferred_duration_min,
+            "personalization_consent": prof.personalization_consent,
+            "ml_training_consent": prof.ml_training_consent,
+            "daily_calorie_target": prof.daily_calorie_target,
+        },
+        "workout_plans": [
+            {
+                "id": p.id,
+                "version": p.version,
+                "status": p.status,
+                "engine_version": p.engine_version,
+                "goal": p.goal,
+                "days_per_week": p.days_per_week,
+                "created_at": p.created_at.isoformat() if p.created_at else None,
+            }
+            for p in plans
+        ],
+        "workout_logs": [
+            {
+                "id": w.id,
+                "routine_title": w.routine_title,
+                "category": w.category,
+                "duration_min": w.duration_min,
+                "total_volume_kg": w.total_volume_kg,
+                "completion_status": w.completion_status,
+                "difficulty_rating": w.difficulty_rating,
+                "logged_at": w.logged_at.isoformat() if w.logged_at else None,
+            }
+            for w in workouts
+        ],
+        "workout_feedback_events": [
+            {
+                "id": f.id,
+                "completion_status": f.completion_status,
+                "difficulty_rating": f.difficulty_rating,
+                "pain_flagged": f.pain_flagged,
+                "created_at": f.created_at.isoformat() if f.created_at else None,
+            }
+            for f in feedbacks
+        ],
+        "meal_logs": [
+            {
+                "id": m.id,
+                "meal_slot": m.meal_slot,
+                "food_name": m.food_name,
+                "servings": m.servings,
+                "calories_kcal": m.calories_kcal,
+                "protein_g": m.protein_g,
+                "logged_date": m.logged_date.isoformat() if m.logged_date else None,
+            }
+            for m in meals
+        ],
+        "daily_habits": [
+            {
+                "habit_date": h.habit_date.isoformat() if h.habit_date else None,
+                "water_ml": h.water_ml,
+                "steps": h.steps,
+                "mindful_minutes": h.mindful_minutes,
+                "sleep_hours": h.sleep_hours,
+            }
+            for h in habits
+        ],
+        "body_measurements": [
+            {
+                "measured_at": bm.measured_at.isoformat() if bm.measured_at else None,
+                "weight_kg": bm.weight_kg,
+                "waist_cm": bm.waist_cm,
+            }
+            for bm in measurements
+        ],
+        "badges": [
+            {
+                "badge_id": b.badge_id,
+                "earned_at": b.earned_at.isoformat() if b.earned_at else None,
+            }
+            for b in badges
+        ],
+        "consistency_challenge_90": [
+            {
+                "id": e.id,
+                "status": e.status,
+                "start_date": e.start_date.isoformat() if e.start_date else None,
+                "planned_workouts_per_week": e.planned_workouts_per_week,
+                "created_at": e.created_at.isoformat() if e.created_at else None,
+            }
+            for e in enrollments
+        ],
+        "notification_preferences": {
+            "master_enabled": notif_prefs.master_enabled,
+            "quiet_hours_start": notif_prefs.quiet_hours_start,
+            "quiet_hours_end": notif_prefs.quiet_hours_end,
+            "timezone_name": notif_prefs.timezone_name,
+        }
+        if notif_prefs
+        else None,
+    }
 
 
 @app.delete("/api/v1/account")

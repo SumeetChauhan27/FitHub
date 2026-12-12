@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -20,8 +21,8 @@ os.environ["FITHUB_ALLOW_DEMO_PROFILES"] = "false"
 os.environ["FITHUB_DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 os.environ.setdefault("FITHUB_JWT_SECRET", "fithub-test-secret-key-at-least-32-bytes!")
 
-from app.config import Settings, get_settings
-from app.main import app
+from app.config import DEV_JWT_FALLBACK, Settings, get_settings
+from app.main import app, configure_cors_and_security
 
 
 @pytest.fixture(scope="module")
@@ -148,8 +149,30 @@ def test_freemium_gates_and_upgrade_flow(client: TestClient):
     quota_hit = client.post("/api/v1/coach/chat", headers=_auth_header(tok), json={"message": "6th question"})
     assert quota_hit.status_code == 402
 
-    # Upgrade to Pro unlocks unlimited coach + routines immediately
-    up = client.post("/api/v1/subscriptions/switch", headers=_auth_header(tok), json={"plan_id": "plan-pro-monthly"})
+    # Direct paid upgrade via /subscriptions/switch is blocked for members (S0-06)
+    denied_up = client.post("/api/v1/subscriptions/switch", headers=_auth_header(tok), json={"plan_id": "plan-pro-monthly"})
+    assert denied_up.status_code == 403
+    assert denied_up.json()["error"]["code"] == "HTTP_403"
+
+    # Verified checkout flow activates Pro in sandbox dev/test and unlocks unlimited routines + AI coach
+    ord_r = client.post(
+        "/api/v1/payments/checkout/create-order",
+        headers=_auth_header(tok),
+        json={"plan_id": "plan-pro-monthly", "payment_method": "upi_autopay"},
+    )
+    assert ord_r.status_code == 200
+    up = client.post(
+        "/api/v1/payments/checkout/verify",
+        headers=_auth_header(tok),
+        json={
+            "plan_id": "plan-pro-monthly",
+            "order_id": ord_r.json()["order_id"],
+            "payment_id": "pay_freemium_gate_01",
+            "payment_method": "upi_autopay",
+            "payer_handle": "gate@okaxis",
+            "auto_debit_consent": True,
+        },
+    )
     assert up.status_code == 200
     assert up.json()["subscription_tier"] == "pro"
 
@@ -232,11 +255,13 @@ def test_training_sections_and_personalized_country_bodytype_diet(client: TestCl
     assert len(cat["cardio_hiit"]) >= 3
     assert len(cat["bodyweight_mobility"]) >= 3
 
-    # Heavy weight generator vs Yoga generator + Muscle & Motion kinesiology fields
-    hw = client.post("/api/v1/workouts/generate", headers=_auth_header(tok), json={"section": "heavy_weight"}).json()
-    yg = client.post("/api/v1/workouts/generate", headers=_auth_header(tok), json={"section": "yoga"}).json()
+    # Heavy weight generator succeeds while disabled Yoga section returns 400 (Weight Training only policy)
+    hw_resp = client.post("/api/v1/workouts/generate", headers=_auth_header(tok), json={"section": "heavy_weight"})
+    assert hw_resp.status_code == 200
+    hw = hw_resp.json()
+    yg_resp = client.post("/api/v1/workouts/generate", headers=_auth_header(tok), json={"section": "yoga"})
+    assert yg_resp.status_code == 400
     assert all(ex["section"] == "heavy_weight" for ex in hw["exercises"])
-    assert all(ex["section"] == "yoga" for ex in yg["exercises"])
     assert len(hw["exercises"][0]["how_to_perform"]) >= 3
     assert len(hw["exercises"][0]["common_mistakes"]) >= 1
     assert "beginner" in hw["exercises"][0]["weight_guidance"]
@@ -605,4 +630,1388 @@ def test_demo_auth_defaults_disabled_and_rejected_in_production(client: TestClie
         get_settings.cache_clear()
 
 
+def test_production_jwt_secret_and_cors_config(monkeypatch: pytest.MonkeyPatch):
+    from fastapi import FastAPI
 
+    # 1. Dev/test defaults remain convenient without wildcard CORS
+    dev_cfg = Settings(app_env="development")
+    assert "*" not in dev_cfg.cors_origins
+    assert "http://localhost:8000" in dev_cfg.cors_origins
+
+    # 2. Production and staging reject missing, default, placeholder, short, and low-entropy JWT secrets
+    bad_secrets = [
+        "",
+        DEV_JWT_FALLBACK,
+        "replace-with-at-least-32-byte-random-secret",
+        "change-me-something-very-long-1234567890",
+        "too-short-secret",
+        "a" * 48,
+    ]
+    for env_name in ("production", "staging"):
+        for bad_secret in bad_secrets:
+            with pytest.raises(ValueError):
+                Settings(app_env=env_name, jwt_secret=bad_secret)
+
+    # 3. Production and staging reject wildcard CORS; production requires https://
+    strong_secret = "fithub_prod_9f8e7d6c5b4a39281726354455667788"
+    for env_name in ("production", "staging"):
+        with pytest.raises(ValueError):
+            Settings(app_env=env_name, jwt_secret=strong_secret, cors_origins=["*"])
+    with pytest.raises(ValueError):
+        Settings(app_env="production", jwt_secret=strong_secret, cors_origins=["http://app.fithub.in"])
+
+    # 4. Valid production config allows explicit HTTPS origins or empty (native mobile-only)
+    prod_native = Settings(app_env="production", jwt_secret=strong_secret, cors_origins=[])
+    assert prod_native.cors_origins == []
+
+    monkeypatch.setenv("FITHUB_ENV", "production")
+    monkeypatch.setenv("FITHUB_JWT_SECRET", strong_secret)
+    monkeypatch.setenv("FITHUB_CORS_ORIGINS", "https://app.fithub.in, https://admin.fithub.in")
+    monkeypatch.setenv("FITHUB_ALLOW_DEMO_PROFILES", "false")
+    get_settings.cache_clear()
+    try:
+        prod_cfg = get_settings()
+        assert prod_cfg.cors_origins == ["https://app.fithub.in", "https://admin.fithub.in"]
+
+        test_app = FastAPI()
+        configure_cors_and_security(test_app, prod_cfg)
+
+        @test_app.get("/ping")
+        def _ping():
+            return {"ok": True}
+
+        tc = TestClient(test_app)
+        allowed = tc.get("/ping", headers={"Origin": "https://app.fithub.in", "X-Forwarded-Proto": "https"})
+        assert allowed.status_code == 200
+        assert allowed.headers.get("access-control-allow-origin") == "https://app.fithub.in"
+        assert "strict-transport-security" in allowed.headers
+
+        blocked = tc.get("/ping", headers={"Origin": "https://evil.example"})
+        assert blocked.status_code == 200
+        assert "access-control-allow-origin" not in blocked.headers
+    finally:
+        monkeypatch.setenv("FITHUB_ENV", "test")
+        monkeypatch.setenv("FITHUB_ALLOW_DEMO_PROFILES", "false")
+        monkeypatch.delenv("FITHUB_CORS_ORIGINS", raising=False)
+        monkeypatch.setenv("FITHUB_JWT_SECRET", "fithub-test-secret-key-at-least-32-bytes!")
+        get_settings.cache_clear()
+
+
+def test_onboarding_sequence_and_permanent_field_locks(client: TestClient):
+    email = f"onboard_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Kiran Rao"},
+    )
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+
+    d0 = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()
+    assert d0["profile"]["onboarding_completed"] is False
+    assert d0["profile"]["locked_fields"] == []
+
+    # Complete onboarding with permanent + editable fields
+    ob = client.patch(
+        "/api/v1/profile",
+        headers=_auth_header(tok),
+        json={
+            "gender": "female",
+            "body_type": "endomorph",
+            "height_cm": 162.0,
+            "weight_kg": 64.0,
+            "birth_month": 5,
+            "birth_year": 1998,
+            "primary_goal": "fat_loss",
+            "secondary_goals": ["burn_fat", "build_muscle"],
+            "focus_muscles": ["Glutes", "Core"],
+            "fitness_level": "intermediate",
+            "available_equipment": ["bodyweight", "dumbbell"],
+            "training_journey": "bodyweight_burn",
+            "reminders_enabled": True,
+            "complete_onboarding": True,
+        },
+    )
+    assert ob.status_code == 200, ob.text
+    assert ob.json()["onboarding_completed"] is True
+    assert set(ob.json()["locked_fields"]) == {"gender", "biological_sex_ref", "body_type"}
+
+    # Permanent fields (gender, body_type) cannot be edited once onboarding is completed
+    for bad_patch in (
+        {"body_type": "ectomorph"},
+        {"gender": "male"},
+    ):
+        res = client.patch("/api/v1/profile", headers=_auth_header(tok), json=bad_patch)
+        assert res.status_code == 400
+
+    # Diet plan save_to_profile=True also rejects mutating locked body_type/gender
+    bad_diet = client.post(
+        "/api/v1/diet/plan",
+        headers=_auth_header(tok),
+        json={"body_type": "ectomorph", "save_to_profile": True},
+    )
+    assert bad_diet.status_code == 400
+
+    before_measurements = client.get("/api/v1/measurements", headers=_auth_header(tok)).json()["measurements"]
+    before_dash = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()
+    before_bmr = before_dash["metabolic"]["bmr"]
+    before_bmi = before_dash["metabolic"]["bmi"]
+
+    # Height IS editable after onboarding and recalculates BMR/BMI/calorie targets
+    height_patch = client.patch(
+        "/api/v1/profile",
+        headers=_auth_header(tok),
+        json={"height_cm": 175.0},
+    )
+    assert height_patch.status_code == 200, height_patch.text
+    assert height_patch.json()["bmr"] > before_bmr
+    assert height_patch.json()["bmi"] < before_bmi
+
+    # Out-of-range height, weight, and target weight fail validation without overwriting stored values
+    for invalid_patch in (
+        {"height_cm": 90.0},
+        {"height_cm": 300.0},
+        {"weight_kg": 10.0},
+        {"weight_kg": 400.0},
+        {"target_weight_kg": 15.0},
+        {"target_weight_kg": 350.0},
+    ):
+        bad_val = client.patch("/api/v1/profile", headers=_auth_header(tok), json=invalid_patch)
+        assert bad_val.status_code == 422
+
+    # Age, weight, target weight, diet preference, and reminders remain editable after onboarding
+    ok_patch = client.patch(
+        "/api/v1/profile",
+        headers=_auth_header(tok),
+        json={"age": 29, "weight_kg": 62.5, "target_weight_kg": 58.0, "diet_preference": "vegan", "reminders_enabled": False},
+    )
+    assert ok_patch.status_code == 200, ok_patch.text
+
+    d1 = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()
+    assert d1["profile"]["age"] == 29
+    assert d1["profile"]["weight_kg"] == 62.5
+    assert d1["profile"]["target_weight_kg"] == 58.0
+    assert d1["profile"]["diet_preference"] == "vegan"
+    assert d1["profile"]["body_type"] == "endomorph"
+    assert d1["profile"]["gender"] == "female"
+    assert d1["profile"]["height_cm"] == 175.0
+    assert d1["profile"]["focus_muscles"] == ["Glutes", "Core"]
+
+    # Profile edits must not rewrite body measurement log history
+    after_measurements = client.get("/api/v1/measurements", headers=_auth_header(tok)).json()["measurements"]
+    assert len(after_measurements) == len(before_measurements)
+
+
+def test_workout_streak_once_per_day_and_challenge_metric_filter(client: TestClient):
+    email = f"streak_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Rohan Streak"},
+    )
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+
+    community = client.get("/api/v1/community", headers=_auth_header(tok)).json()
+    free_challenges = [ch for ch in community["challenges"] if not ch["is_premium"]]
+    workout_ch = next((ch for ch in free_challenges if ch["target_metric"] == "workouts"), None)
+    non_workout_ch = next((ch for ch in free_challenges if ch["target_metric"] != "workouts"), None)
+    assert workout_ch is not None
+    assert client.post(f"/api/v1/challenges/{workout_ch['id']}/join", headers=_auth_header(tok)).status_code == 200
+    if non_workout_ch is not None:
+        assert client.post(f"/api/v1/challenges/{non_workout_ch['id']}/join", headers=_auth_header(tok)).status_code == 200
+
+    payload = {
+        "routine_title": "Push Strength Session",
+        "category": "strength",
+        "duration_min": 30,
+        "rpe_avg": 7.5,
+        "energy_score": 85,
+        "share_to_feed": False,
+        "sets": [{"exercise_name": "Push Up", "muscle_group": "Chest", "weight_kg": 0.0, "reps": 15, "rpe": 7.0}],
+    }
+    w1 = client.post("/api/v1/workouts/complete", headers=_auth_header(tok), json=payload)
+    assert w1.status_code == 200, w1.text
+    assert w1.json()["new_streak_days"] == 1
+
+    # Completing a second workout on the same UTC calendar day must not double-increment streak
+    w2 = client.post("/api/v1/workouts/complete", headers=_auth_header(tok), json=payload)
+    assert w2.status_code == 200, w2.text
+    assert w2.json()["new_streak_days"] == 1
+
+    after = client.get("/api/v1/community", headers=_auth_header(tok)).json()["challenges"]
+    by_id = {ch["id"]: ch for ch in after}
+    assert by_id[workout_ch["id"]]["my_progress"] == 3  # 1 at join + 2 workouts
+    if non_workout_ch is not None:
+        assert by_id[non_workout_ch["id"]]["my_progress"] == 1  # unchanged by workout completions
+
+
+def test_five_category_badges_idempotency_retired_and_progress(client: TestClient):
+    import datetime as dt
+    from app.database import SessionLocal
+    from app.models import BadgeDefinition, User, UserBadge
+
+    email = f"badges_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg = client.post("/api/v1/auth/register", json={"email": email, "password": "Password123!", "full_name": "Meera Badge"})
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+    user_id = reg.json()["user"]["id"]
+
+    initial = client.get("/api/v1/badges", headers=_auth_header(tok)).json()
+    assert initial["summary"]["category_count"] == 5
+    assert [c["category"] for c in initial["categories"]] == ["consistency", "strength", "endurance", "nutrition", "community"]
+
+    # Complete workout with client_event_id and replay identical event (offline retry simulation)
+    wk_payload = {
+        "routine_title": "Bench PR Session",
+        "category": "strength",
+        "duration_min": 40,
+        "client_event_id": "offline-retry-key-001",
+        "share_to_feed": True,
+        "sets": [{"exercise_name": "Barbell Bench Press", "muscle_group": "Chest", "weight_kg": 80.0, "reps": 5, "rpe": 8.5}],
+    }
+    first = client.post("/api/v1/workouts/complete", headers=_auth_header(tok), json=wk_payload)
+    assert first.status_code == 200
+    assert first.json()["duplicate_ignored"] is False
+
+    replay = client.post("/api/v1/workouts/complete", headers=_auth_header(tok), json=wk_payload)
+    assert replay.status_code == 200
+    assert replay.json()["duplicate_ignored"] is True
+    assert replay.json()["grow_coins_earned"] == 0
+
+    # GPS activity -> endurance badge; 5 meals -> nutrition badge; community post already created -> community badge
+    gps = client.post(
+        "/api/v1/gps-activities",
+        headers=_auth_header(tok),
+        json={"activity_type": "run", "title": "11K Long Run", "distance_km": 11.0, "duration_min": 58, "share_to_feed": False},
+    )
+    assert gps.status_code == 200
+    for i in range(5):
+        ml = client.post(
+            "/api/v1/meals/log",
+            headers=_auth_header(tok),
+            json={"meal_slot": "lunch", "food_name": f"Balanced Plate {i}", "servings": 1.0, "calories_kcal": 450, "protein_g": 28, "carbs_g": 45, "fat_g": 12},
+        )
+        assert ml.status_code == 200
+
+    # Profile weight edit must not revoke already-earned badges
+    assert client.patch("/api/v1/profile", headers=_auth_header(tok), json={"weight_kg": 72.5}).status_code == 200
+
+    res = client.get("/api/v1/badges", headers=_auth_header(tok)).json()
+    earned_ids = {b["id"] for c in res["categories"] for b in c["badges"] if b["earned"]}
+    assert {
+        "bdg-consistency-first-workout",
+        "bdg-strength-first-pr",
+        "bdg-endurance-cardio-starter",
+        "bdg-endurance-10km",
+        "bdg-nutrition-5-meals",
+        "bdg-community-tribe-post",
+    }.issubset(earned_ids)
+
+    # Exactly 1 row per earned badge in UserBadge
+    with SessionLocal() as db:
+        cnt = db.query(UserBadge).filter(UserBadge.user_id == user_id, UserBadge.badge_id == "bdg-consistency-first-workout").count()
+        assert cnt == 1
+        # Retiring a badge keeps previously earned visible, hides locked retired badges
+        ret = BadgeDefinition(
+            id="bdg-retired-hidden",
+            category="endurance",
+            name="Retired Unattained",
+            description="No longer active",
+            criteria_label="Run 999 km",
+            metric_key="gps_distance_km",
+            target_value=999.0,
+            tier="gold",
+            is_active=False,
+        )
+        db.add(ret)
+        b_earned = db.query(BadgeDefinition).filter(BadgeDefinition.id == "bdg-consistency-first-workout").first()
+        b_earned.is_active = False
+        db.commit()
+
+    after_retire = client.get("/api/v1/badges", headers=_auth_header(tok)).json()
+    visible_ids = {b["id"] for c in after_retire["categories"] for b in c["badges"]}
+    assert "bdg-consistency-first-workout" in visible_ids
+    assert "bdg-retired-hidden" not in visible_ids
+
+    with SessionLocal() as db:
+        b_earned = db.query(BadgeDefinition).filter(BadgeDefinition.id == "bdg-consistency-first-workout").first()
+        b_earned.is_active = True
+        db.commit()
+
+
+def test_consistency_90d_challenge_rules_day89_day90_and_pro_reward(client: TestClient):
+    import datetime as dt
+    from app.database import SessionLocal
+    from app.engines.consistency_challenge import build_consistency_challenge_payload, claim_consistency_reward, sync_promotional_entitlements
+    from app.models import ConsistencyChallengeEnrollment, PaymentMandate, PaymentTransaction, PromotionalEntitlement, SubscriptionPlan, User, UserProfile, UserSubscription, WorkoutLog
+
+    email = f"c90_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg = client.post("/api/v1/auth/register", json={"email": email, "password": "Password123!", "full_name": "Arjun Challenge"})
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+    user_id = reg.json()["user"]["id"]
+
+    # Client cannot claim reward prematurely
+    assert client.post("/api/v1/challenges/consistency-90/claim-reward", headers=_auth_header(tok)).status_code == 400
+
+    # Configure 5 workouts/week (2 planned rest days allowed per week) and start challenge
+    assert client.patch("/api/v1/profile", headers=_auth_header(tok), json={"workout_days_per_week": 5}).status_code == 200
+    st = client.post("/api/v1/challenges/consistency-90/start", headers=_auth_header(tok), json={"timezone_name": "+05:30"})
+    assert st.status_code == 200
+    assert st.json()["status"] == "active"
+
+    # Simulate realistic 90-day timeline aligned to wall-clock Today = Day 89 (+05:30)
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    now_ist = dt.datetime.now(ist)
+    today_ist = now_ist.date()
+    start_d = today_ist - dt.timedelta(days=88)  # Day 1..89 (Today == Day 89)
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.id == user_id).first()
+        prof = db.query(UserProfile).filter(UserProfile.user_id == user_id).first()
+        enr = db.query(ConsistencyChallengeEnrollment).filter(ConsistencyChallengeEnrollment.user_id == user_id).first()
+        enr.start_date = start_d
+        enr.timezone_name = "+05:30"
+
+        # 5 workouts + 2 planned rest days each week through Day 89
+        for offset in range(89):
+            if offset % 7 < 5:
+                cal = start_d + dt.timedelta(days=offset)
+                db.add(
+                    WorkoutLog(
+                        user_id=user.id,
+                        routine_title=f"Session D{offset + 1}",
+                        category="strength",
+                        duration_min=35,
+                        logged_at=dt.datetime(cal.year, cal.month, cal.day, 12, 0, tzinfo=ist).astimezone(dt.timezone.utc),
+                    )
+                )
+        db.commit()
+
+        # Check at Day 89: NOT completed, claim MUST fail
+        p89 = build_consistency_challenge_payload(db, user, prof, as_of_utc=now_ist.astimezone(dt.timezone.utc))
+        db.commit()
+        assert p89["current_day"] == 89
+        assert p89["status"] == "active"
+        assert p89["reward_status"] == "locked"
+    assert client.post("/api/v1/challenges/consistency-90/claim-reward", headers=_auth_header(tok)).status_code == 400
+
+    # Shift enrollment 1 day earlier so Today == Day 90 (clear cached ledger rows so day numbers recompute cleanly),
+    # set planned_workouts_per_week=6 with Day 89 as that week's 1 allowed rest day so Day 90 requires today's workout.
+    with SessionLocal() as db:
+        from app.models import ConsistencyChallengeDay
+        enr = db.query(ConsistencyChallengeEnrollment).filter(ConsistencyChallengeEnrollment.user_id == user_id).first()
+        db.query(ConsistencyChallengeDay).filter(ConsistencyChallengeDay.enrollment_id == enr.id).delete()
+        enr.start_date = today_ist - dt.timedelta(days=89)
+        enr.planned_workouts_per_week = 6
+        db.query(WorkoutLog).filter(WorkoutLog.user_id == user_id).delete()
+        for offset in range(89):
+            if offset % 7 != 6 and offset != 88:
+                cal = enr.start_date + dt.timedelta(days=offset)
+                db.add(
+                    WorkoutLog(
+                        user_id=user_id,
+                        routine_title=f"Session D{offset + 1}",
+                        category="strength",
+                        duration_min=35,
+                        logged_at=dt.datetime(cal.year, cal.month, cal.day, 12, 0, tzinfo=ist).astimezone(dt.timezone.utc),
+                    )
+                )
+        db.commit()
+    # Before logging Day 90 workout, claim still fails!
+    assert client.post("/api/v1/challenges/consistency-90/claim-reward", headers=_auth_header(tok)).status_code == 400
+    wk90 = client.post(
+        "/api/v1/workouts/complete",
+        headers=_auth_header(tok),
+        json={"routine_title": "Day 90 Finisher", "category": "strength", "duration_min": 40, "sets": []},
+    )
+    assert wk90.status_code == 200
+    st90 = client.get("/api/v1/challenges/consistency-90", headers=_auth_header(tok)).json()
+    assert st90["current_day"] == 90
+    assert st90["status"] == "completed"
+    assert st90["qualified_days"] == 90
+    assert st90["reward_status"] == "available"
+
+    # Claim reward via API & confirm idempotency + zero fake payments
+    c1 = client.post("/api/v1/challenges/consistency-90/claim-reward", headers=_auth_header(tok))
+    assert c1.status_code == 200, c1.text
+    assert c1.json()["subscription_tier"] == "pro"
+    ent_id = c1.json()["entitlement"]["id"]
+
+    c2 = client.post("/api/v1/challenges/consistency-90/claim-reward", headers=_auth_header(tok))
+    assert c2.status_code == 200
+    assert c2.json()["entitlement"]["id"] == ent_id
+
+    with SessionLocal() as db:
+        assert db.query(PromotionalEntitlement).filter(PromotionalEntitlement.user_id == user_id).count() == 1
+        assert db.query(PaymentTransaction).filter(PaymentTransaction.user_id == user_id).count() == 0
+        assert db.query(PaymentMandate).filter(PaymentMandate.user_id == user_id).count() == 0
+
+        # Expiry reverts Free user back to free
+        user = db.query(User).filter(User.id == user_id).first()
+        promo = db.query(PromotionalEntitlement).filter(PromotionalEntitlement.user_id == user_id).first()
+        promo.expires_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=5)
+        db.commit()
+        sync_promotional_entitlements(db, user)
+        db.commit()
+        assert promo.status == "expired"
+        assert user.subscription_tier == "free"
+
+    # Test missed-day failure & clean restart, plus paid-subscription non-overlap stacking
+    fail_email = f"c90fail_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg2 = client.post("/api/v1/auth/register", json={"email": fail_email, "password": "Password123!", "full_name": "Neha Restart"})
+    tok2 = reg2.json()["access_token"]
+    u2_id = reg2.json()["user"]["id"]
+    assert client.post("/api/v1/challenges/consistency-90/start", headers=_auth_header(tok2), json={"timezone_name": "UTC"}).status_code == 200
+
+    with SessionLocal() as db:
+        u2 = db.query(User).filter(User.id == u2_id).first()
+        p2 = db.query(UserProfile).filter(UserProfile.user_id == u2_id).first()
+        enr2 = db.query(ConsistencyChallengeEnrollment).filter(ConsistencyChallengeEnrollment.user_id == u2_id).first()
+        enr2.start_date = dt.date(2026, 2, 1)
+        enr2.planned_workouts_per_week = 5
+        db.commit()
+        # Evaluate 5 days in with 0 workouts -> exceeds 2 rest days/week on Day 3
+        failed_payload = build_consistency_challenge_payload(db, u2, p2, as_of_utc=dt.datetime(2026, 2, 6, 12, 0, tzinfo=dt.timezone.utc))
+        db.commit()
+        assert failed_payload["status"] == "failed"
+
+    restart = client.post("/api/v1/challenges/consistency-90/start", headers=_auth_header(tok2), json={"timezone_name": "UTC", "restart": True})
+    assert restart.status_code == 200
+    assert restart.json()["status"] == "active"
+
+    # Paid subscriber entitlement stacking check
+    with SessionLocal() as db:
+        u2 = db.query(User).filter(User.id == u2_id).first()
+        future_exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=20)
+        db.add(UserSubscription(user_id=u2.id, plan_id="plan-pro-monthly", status="active", provider="razorpay", expires_at=future_exp))
+        enr_paid = ConsistencyChallengeEnrollment(user_id=u2.id, start_date=dt.date(2025, 1, 1), status="completed")
+        db.add(enr_paid)
+        db.flush()
+        db.add(PromotionalEntitlement(user_id=u2.id, tier_code="pro", source_type="consistency_90d", source_id=enr_paid.id, duration_days=30, status="available"))
+        db.commit()
+        claimed = claim_consistency_reward(db, u2)
+        db.commit()
+        assert claimed.starts_at.replace(tzinfo=dt.timezone.utc) == future_exp
+        assert claimed.expires_at.replace(tzinfo=dt.timezone.utc) == future_exp + dt.timedelta(days=30)
+
+
+def test_notifications_preferences_quiet_hours_privacy_dedupe_and_tokens(client: TestClient):
+    import datetime as dt
+    from app.database import SessionLocal
+    from app.engines.notifications import emit_notification_event, get_or_create_notification_prefs
+    from app.models import NotificationDeviceToken, NotificationEvent, User, UserProfile
+
+    e1 = f"notif1_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg1 = client.post("/api/v1/auth/register", json={"email": e1, "password": "Password123!", "full_name": "Kavya Alerts"})
+    tok1 = reg1.json()["access_token"]
+    u1_id = reg1.json()["user"]["id"]
+
+    e2 = f"notif2_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg2 = client.post("/api/v1/auth/register", json={"email": e2, "password": "Password123!", "full_name": "Other User"})
+    tok2 = reg2.json()["access_token"]
+
+    # Default master_enabled=False suppresses scheduled reminders
+    prefs0 = client.get("/api/v1/notifications/preferences", headers=_auth_header(tok1)).json()
+    assert prefs0["master_enabled"] is False
+    assert prefs0["lock_screen_private_details"] is False
+    assert prefs0["remote_push_capability"]["remote_push_configured"] is False
+
+    eval0 = client.post("/api/v1/notifications/evaluate", headers=_auth_header(tok1)).json()
+    assert eval0["reminder_decision"] == "suppressed_master_off"
+    assert eval0["created_events"] == []
+
+    # Quiet hours suppression (00:00 -> 23:59 covers any UTC time cleanly)
+    upd = client.patch(
+        "/api/v1/notifications/preferences",
+        headers=_auth_header(tok1),
+        json={
+            "master_enabled": True,
+            "workout_reminders_enabled": True,
+            "quiet_hours_start": "00:00",
+            "quiet_hours_end": "23:59",
+            "os_permission_status": "granted",
+        },
+    )
+    assert upd.status_code == 200
+    eval_qh = client.post("/api/v1/notifications/evaluate", headers=_auth_header(tok1)).json()
+    assert eval_qh["reminder_decision"] == "suppressed_quiet_hours"
+
+    # Normal quiet hours + complete PR workout -> emits redacted PR alert, then suppresses workout reminder
+    client.patch(
+        "/api/v1/notifications/preferences",
+        headers=_auth_header(tok1),
+        json={"quiet_hours_start": "03:00", "quiet_hours_end": "03:01"},
+    )
+    wk = client.post(
+        "/api/v1/workouts/complete",
+        headers=_auth_header(tok1),
+        json={
+            "routine_title": "Secret Squat PR",
+            "category": "strength",
+            "duration_min": 35,
+            "sets": [{"exercise_name": "Barbell Back Squat", "muscle_group": "Quads", "weight_kg": 100.0, "reps": 5, "rpe": 8.0}],
+        },
+    )
+    assert wk.status_code == 200 and wk.json()["is_pr_achieved"] is True
+
+    eval_after_wk = client.post("/api/v1/notifications/evaluate", headers=_auth_header(tok1)).json()
+    assert eval_after_wk["reminder_decision"] == "suppressed_already_completed_today"
+
+    inbox = client.get("/api/v1/notifications", headers=_auth_header(tok1)).json()
+    pr_events = [ev for ev in inbox["events"] if ev["category"] == "pr_milestone"]
+    assert len(pr_events) == 1
+    assert "Secret Squat PR" not in pr_events[0]["body"]  # Redacted on lock-screen default!
+    assert pr_events[0]["delivery_status"] == "local_scheduled"
+
+    # Cross-user read attempt must return 404
+    assert client.post(f"/api/v1/notifications/{pr_events[0]['id']}/read", headers=_auth_header(tok2)).status_code == 404
+    assert client.post(f"/api/v1/notifications/{pr_events[0]['id']}/read", headers=_auth_header(tok1)).status_code == 200
+
+    # Duplicate event dedupe key test
+    with SessionLocal() as db:
+        u1 = db.query(User).filter(User.id == u1_id).first()
+        p1 = db.query(UserProfile).filter(UserProfile.user_id == u1_id).first()
+        npref = get_or_create_notification_prefs(db, u1, p1)
+        emit_notification_event(db, user=u1, pref=npref, dedupe_key="dedupe-same-key", category="reward_status", title="Reward", body_private="A", body_redacted="B")
+        emit_notification_event(db, user=u1, pref=npref, dedupe_key="dedupe-same-key", category="reward_status", title="Reward", body_private="A", body_redacted="B")
+        db.commit()
+        assert db.query(NotificationEvent).filter(NotificationEvent.user_id == u1_id, NotificationEvent.dedupe_key == "dedupe-same-key").count() == 1
+
+    # Device token registration hashes token and invalidation marks inactive
+    reg_dev = client.post("/api/v1/notifications/devices/register", headers=_auth_header(tok1), json={"platform": "android", "device_token": "ExponentPushToken[raw_secret_token_9999]"})
+    assert reg_dev.status_code == 200
+    with SessionLocal() as db:
+        trow = db.query(NotificationDeviceToken).filter(NotificationDeviceToken.user_id == u1_id).first()
+        assert trow.token_hash != "ExponentPushToken[raw_secret_token_9999]"
+        assert trow.is_active is True
+
+    inv = client.post("/api/v1/notifications/devices/invalidate", headers=_auth_header(tok1), json={"reason": "stale_token_cleanup"})
+    assert inv.status_code == 200 and inv.json()["invalidated_count"] == 1
+
+
+def test_all_countries_expanded_diets_and_six_category_workout_generation(client: TestClient):
+    from app.engines.nutrition_ai import COUNTRY_NAMES
+
+    assert len(COUNTRY_NAMES) >= 249
+    assert COUNTRY_NAMES["BR"] == "Brazil"
+    assert COUNTRY_NAMES["DE"] == "Germany"
+
+    email = f"multi_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": "Password123!",
+            "full_name": "Lucas Silva",
+            "country_code": "BR",
+            "diet_preference": "other:Mediterranean Low GI",
+            "training_journey": "heavy_weight_builder",
+            "training_types": ["weight_training"],
+            "onboarding_completed": True,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    tok = reg.json()["access_token"]
+
+    dash = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()
+    assert dash["profile"]["country_code"] == "BR"
+    assert dash["profile"]["country_name"] == "Brazil"
+    assert dash["profile"]["diet_preference"] == "other:Mediterranean Low GI"
+    assert dash["profile"]["training_types"] == ["weight_training"]
+
+    # Custom diet generates meals honestly with custom_template_fallback status
+    custom_diet = client.post(
+        "/api/v1/diet/plan",
+        headers=_auth_header(tok),
+        json={"country_code": "DE", "diet_type": "other:Sattvic", "save_to_profile": True},
+    )
+    assert custom_diet.status_code == 200, custom_diet.text
+    cd = custom_diet.json()
+    assert cd["country_name"] == "Germany"
+    assert cd["diet_filter_status"] == "custom_template_fallback"
+    assert len(cd["meals"]) == 4
+
+    # Dairy-free diet keeps allergies separate and excludes dairy items
+    df_diet = client.post(
+        "/api/v1/diet/plan",
+        headers=_auth_header(tok),
+        json={"country_code": "IN", "diet_type": "dairy_free", "save_to_profile": False},
+    )
+    assert df_diet.status_code == 200
+    assert df_diet.json()["diet_filter_status"] == "filtered_by_diet_tags"
+
+    # Weight Training succeeds while all other 5 training categories fail explicitly with HTTP 400
+    wt_wk = client.post(
+        "/api/v1/workouts/generate",
+        headers=_auth_header(tok),
+        json={"training_types": ["weight_training"], "target_duration_min": 45},
+    )
+    assert wt_wk.status_code == 200, wt_wk.text
+    wk_data = wt_wk.json()
+    assert wk_data["selected_training_types"] == ["weight_training"]
+    assert all(ex["category"] == "strength" for ex in wk_data["exercises"])
+
+    for disabled_cat in ("cardio", "isometric", "hiit", "flexibility_mobility", "bodyweight"):
+        blocked = client.post("/api/v1/workouts/generate", headers=_auth_header(tok), json={"training_types": [disabled_cat]})
+        assert blocked.status_code == 400, f"{disabled_cat} must return 400 in Weight-Training-only release"
+
+    # Registering with a disabled training category also rejects cleanly
+    bad_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"blocked_{uuid.uuid4().hex[:8]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Blocked User",
+            "training_types": ["cardio"],
+        },
+    )
+    assert bad_reg.status_code == 400
+
+    legacy = client.post("/api/v1/workouts/generate", headers=_auth_header(tok), json={"section": "heavy_weight"})
+    assert legacy.status_code == 200 and legacy.json()["section"] == "heavy_weight"
+
+
+def test_weight_training_plan_persistence_personalization_and_body_type_neutrality(client: TestClient):
+    # User 1: beginner dumbbell-only with knee restriction, 4 days/week
+    u1_resp = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"wt_beg_{uuid.uuid4().hex[:8]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Beginner Ectomorph",
+            "body_type": "ectomorph",
+            "fitness_level": "beginner",
+            "primary_goal": "muscle_gain",
+            "workout_days_per_week": 4,
+            "preferred_duration_min": 35,
+            "available_equipment": ["dumbbell", "bench"],
+            "movement_restrictions": ["knee"],
+            "training_types": ["weight_training"],
+            "onboarding_completed": True,
+        },
+    )
+    assert u1_resp.status_code == 201, u1_resp.text
+    tok1 = u1_resp.json()["access_token"]
+
+    p1 = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok1))
+    assert p1.status_code == 200
+    d1 = p1.json()
+    p1_repeat = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok1))
+    assert p1_repeat.json()["plan_id"] == d1["plan_id"], "Active plan must stay deterministic & cached across reads"
+    assert d1["engine_version"] == "rules-wt-v1.0"
+    assert d1["ml_model_version"] is None
+    assert len(d1["sessions"]) == 7
+    active_days = [s for s in d1["sessions"] if not s["is_rest_day"]]
+    rest_days = [s for s in d1["sessions"] if s["is_rest_day"]]
+    assert len(active_days) == 4 and len(rest_days) == 3
+
+    all_ex = [ex for s in active_days for ex in s["prescribed_exercises"]]
+    assert len(all_ex) > 0
+    # Beginner safety: no inferred suggested_weight_kg from bodyweight and no advanced lifts
+    assert all(ex["suggested_weight_kg"] is None for ex in all_ex)
+    assert all(ex["difficulty"] != "advanced" for ex in all_ex)
+    # Equipment and knee restriction respected (knee-heavy Barbell Squat / Bulgarian Split Squat excluded)
+    assert not any(ex["exercise_id"] in {"ex-hw-squat", "ex-wt-split-squat"} for ex in all_ex)
+
+    # Identical user differing ONLY in body_type ("endomorph" vs "ectomorph") receives the same Weight Training exercise split
+    u2_resp = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"wt_endo_{uuid.uuid4().hex[:8]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Beginner Endomorph",
+            "body_type": "endomorph",
+            "fitness_level": "beginner",
+            "primary_goal": "muscle_gain",
+            "workout_days_per_week": 4,
+            "preferred_duration_min": 35,
+            "available_equipment": ["dumbbell", "bench"],
+            "movement_restrictions": ["knee"],
+            "training_types": ["weight_training"],
+            "onboarding_completed": True,
+        },
+    )
+    assert u2_resp.status_code == 201
+    p2 = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(u2_resp.json()["access_token"])).json()
+    assert [s["focus_title"] for s in p2["sessions"]] == [s["focus_title"] for s in d1["sessions"]]
+    assert [
+        [ex["exercise_id"] for ex in s["prescribed_exercises"]]
+        for s in p2["sessions"]
+    ] == [
+        [ex["exercise_id"] for ex in s["prescribed_exercises"]]
+        for s in d1["sessions"]
+    ]
+
+    # Intermediate strength user with barbell & 3 days/week gets Full Body Strength split
+    u3_resp = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"wt_str_{uuid.uuid4().hex[:8]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Intermediate Strength",
+            "fitness_level": "intermediate",
+            "primary_goal": "strength",
+            "workout_days_per_week": 3,
+            "preferred_duration_min": 60,
+            "available_equipment": ["barbell", "dumbbell", "bench", "machine"],
+            "training_types": ["weight_training"],
+            "onboarding_completed": True,
+        },
+    )
+    assert u3_resp.status_code == 201
+    p3 = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(u3_resp.json()["access_token"])).json()
+    assert p3["split_type"] == "full_body"
+    assert len([s for s in p3["sessions"] if not s["is_rest_day"]]) == 3
+
+    # Swap/dislike exercise in session persists disliked_exercises
+    first_sess = active_days[0]
+    first_ex_id = first_sess["prescribed_exercises"][0]["exercise_id"]
+    swap = client.post(
+        "/api/v1/plans/weight-training/swap-exercise",
+        headers=_auth_header(tok1),
+        json={"session_id": first_sess["id"], "exercise_id": first_ex_id, "mark_disliked": True, "reason": "No bench free"},
+    )
+    assert swap.status_code == 200, swap.text
+    prof_after = client.get("/api/v1/dashboard", headers=_auth_header(tok1)).json()["profile"]
+    assert first_ex_id in prof_after["disliked_exercises"]
+
+
+def test_workout_feedback_thresholds_pain_substitution_skip_and_ml_readiness(client: TestClient):
+    email = f"fb_{uuid.uuid4().hex[:8]}@fithub.in"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": "Password123!",
+            "full_name": "Feedback Tester",
+            "fitness_level": "intermediate",
+            "primary_goal": "muscle_gain",
+            "workout_days_per_week": 4,
+            "preferred_duration_min": 45,
+            "available_equipment": ["barbell", "dumbbell", "machine", "bench"],
+            "training_types": ["weight_training"],
+            "ml_training_consent": False,
+            "onboarding_completed": True,
+        },
+    )
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+
+    # ML training consent defaults to False
+    dash = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()
+    assert dash["profile"]["ml_training_consent"] is False
+    plan = dash["active_weight_plan"]
+    assert plan["version"] == 1
+    first_sess = next(s for s in plan["sessions"] if not s["is_rest_day"])
+    first_ex = first_sess["prescribed_exercises"][0]
+
+    # Single "too_easy" feedback must NOT destabilize / adapt plan yet (threshold = 2 consecutive)
+    fb1 = client.post(
+        "/api/v1/workouts/complete",
+        headers=_auth_header(tok),
+        json={
+            "planned_session_id": first_sess["id"],
+            "routine_title": first_sess["focus_title"],
+            "category": "strength",
+            "duration_min": 40,
+            "completion_status": "completed",
+            "difficulty_rating": "too_easy",
+            "sets": [{"exercise_name": first_ex["name"], "muscle_group": first_ex["primary_muscle"], "weight_kg": 40, "reps": 10, "rpe": 6.0}],
+        },
+    )
+    assert fb1.status_code == 200, fb1.text
+    assert fb1.json()["plan_adapted"] is False
+    plan_after_fb1 = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()
+    assert plan_after_fb1["version"] == 1
+
+    # Second consecutive "too_easy" triggers measurable progression adaptation (version 2)
+    second_sess = [s for s in plan_after_fb1["sessions"] if not s["is_rest_day"]][1]
+    fb2 = client.post(
+        "/api/v1/workouts/complete",
+        headers=_auth_header(tok),
+        json={
+            "planned_session_id": second_sess["id"],
+            "routine_title": second_sess["focus_title"],
+            "category": "strength",
+            "duration_min": 42,
+            "completion_status": "completed",
+            "difficulty_rating": "too_easy",
+            "sets": [{"exercise_name": first_ex["name"], "muscle_group": first_ex["primary_muscle"], "weight_kg": 42.5, "reps": 10, "rpe": 6.0}],
+        },
+    )
+    assert fb2.status_code == 200, fb2.text
+    assert fb2.json()["plan_adapted"] is True
+    assert "too_easy" in (fb2.json()["adaptation_reason"] or "").lower() or "progress" in (fb2.json()["adaptation_reason"] or "").lower()
+    v2_plan = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()
+    assert v2_plan["version"] == 2
+    assert v2_plan["can_restore_previous"] is True
+
+    # Pain flag immediately triggers version 3 substitution removing the flagged exercise
+    v2_sess = next(s for s in v2_plan["sessions"] if not s["is_rest_day"])
+    pain_ex = v2_sess["prescribed_exercises"][0]
+    fb_pain = client.post(
+        "/api/v1/workouts/complete",
+        headers=_auth_header(tok),
+        json={
+            "planned_session_id": v2_sess["id"],
+            "routine_title": v2_sess["focus_title"],
+            "category": "strength",
+            "duration_min": 25,
+            "completion_status": "partial",
+            "difficulty_rating": "too_difficult",
+            "pain_flagged": True,
+            "pain_area": "shoulder",
+            "flagged_exercise_id": pain_ex["exercise_id"],
+            "sets": [],
+        },
+    )
+    assert fb_pain.status_code == 200, fb_pain.text
+    assert fb_pain.json()["plan_adapted"] is True
+    v3_plan = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()
+    assert v3_plan["version"] == 3
+    v3_ids = [ex["exercise_id"] for s in v3_plan["sessions"] if not s["is_rest_day"] for ex in s["prescribed_exercises"]]
+    assert pain_ex["exercise_id"] not in v3_ids
+
+    # Restore previous plan version cleanly restores version 2
+    restored = client.post("/api/v1/plans/weight-training/restore", headers=_auth_header(tok))
+    assert restored.status_code == 200
+    assert restored.json()["version"] == 2
+
+    # Skip a pending session without stacking next day or incrementing streak
+    pending_after = next(s for s in restored.json()["sessions"] if not s["is_rest_day"] and s["status"] == "pending")
+    streak_before = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()["user"]["current_streak_days"]
+    skip_resp = client.post(f"/api/v1/plans/weight-training/sessions/{pending_after['id']}/skip", headers=_auth_header(tok))
+    assert skip_resp.status_code == 200
+    skipped_row = next(s for s in skip_resp.json()["sessions"] if s["id"] == pending_after["id"])
+    assert skipped_row["status"] == "skipped"
+    assert client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()["user"]["current_streak_days"] == streak_before
+
+    # ML readiness starts inactive and excludes non-consented users, then counts consented users accurately
+    ml_before = client.get("/api/v1/ml/readiness", headers=_auth_header(tok)).json()
+    assert ml_before["ml_active"] is False
+    assert ml_before["readiness_passed"] is False
+    assert len(ml_before["blockers"]) >= 1
+    consented_before = ml_before["measured_dataset"]["consented_users"]
+
+    opt_in = client.patch("/api/v1/profile", headers=_auth_header(tok), json={"ml_training_consent": True})
+    assert opt_in.status_code == 200
+    assert opt_in.json()["status"] == "updated"
+    assert client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()["profile"]["ml_training_consent"] is True
+
+    ml_after = client.get("/api/v1/ml/readiness", headers=_auth_header(tok)).json()
+    assert ml_after["measured_dataset"]["consented_users"] == consented_before + 1
+    assert ml_after["ml_active"] is False
+
+
+def test_social_oauth_providers_fail_closed_and_verified_login_flow(client: TestClient, monkeypatch):
+    # 1. Provider status reports honestly & unconfigured providers fail closed with 503
+    status_resp = client.get("/api/v1/auth/oauth/providers")
+    assert status_resp.status_code == 200
+    prov_map = status_resp.json()["providers"]
+    assert prov_map["google"]["configured"] is False
+    assert prov_map["facebook"]["configured"] is False
+    assert prov_map["instagram"]["personal_api_deprecated"] is True
+
+    for prov, body in (
+        ("google", {"provider": "google", "id_token": "fake"}),
+        ("apple", {"provider": "apple", "id_token": "fake"}),
+        ("facebook", {"provider": "facebook", "access_token": "fake"}),
+        ("instagram", {"provider": "instagram", "access_token": "fake"}),
+    ):
+        r = client.post("/api/v1/auth/oauth/login", json=body)
+        assert r.status_code == 503, f"{prov} must fail closed when unconfigured"
+
+    # 2. Configure providers and mock cryptographic OIDC / Graph API responses cleanly
+    monkeypatch.setenv("FITHUB_GOOGLE_CLIENT_IDS", "google-web-id")
+    monkeypatch.setenv("FITHUB_APPLE_CLIENT_IDS", "com.fithub.app")
+    monkeypatch.setenv("FITHUB_FACEBOOK_APP_ID", "fb-app-123")
+    monkeypatch.setenv("FITHUB_FACEBOOK_APP_SECRET", "fb-secret-xyz")
+    monkeypatch.setenv("FITHUB_INSTAGRAM_APP_ID", "ig-biz-123")
+    monkeypatch.setenv("FITHUB_INSTAGRAM_APP_SECRET", "ig-secret-xyz")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    try:
+        g_email = f"kabir_{uuid.uuid4().hex[:8]}@gmail.com"
+
+        def fake_decode_oidc(token: str, *, jwks_url: str, audience: list[str], issuers: tuple[str, ...]) -> dict:
+            if "apple" in jwks_url:
+                return {"sub": "apple-sub-001", "email": f"apple_{uuid.uuid4().hex[:6]}@privaterelay.appleid.com", "email_verified": True, "iss": issuers[0]}
+            return {"sub": "google-sub-001", "email": g_email, "email_verified": True, "name": "Kabir Singh", "iss": issuers[0]}
+
+        def fake_http_get(url: str, headers=None) -> dict:
+            if "debug_token" in url:
+                return {"data": {"is_valid": True, "app_id": "fb-app-123", "user_id": "fb-uid-77"}}
+            if "graph.facebook.com/me" in url:
+                return {"id": "fb-uid-77", "name": "Kabir Meta", "email": g_email}
+            if "graph.instagram.com/me" in url:
+                return {"user_id": "ig-biz-99", "username": "kabir_coach", "name": "Kabir Creator"}
+            return {}
+
+        monkeypatch.setattr("app.engines.oauth._decode_oidc_jwt", fake_decode_oidc)
+        monkeypatch.setattr("app.engines.oauth._http_get_json", fake_http_get)
+
+        # Google signup with onboarding profile saves onboarding_completed=True and active plan
+        g_login = client.post(
+            "/api/v1/auth/oauth/login",
+            json={
+                "provider": "google",
+                "id_token": "valid-google-jwt",
+                "profile": {
+                    "country_code": "IN",
+                    "gender": "male",
+                    "body_type": "mesomorph",
+                    "training_types": ["weight_training"],
+                    "onboarding_completed": True,
+                },
+            },
+        )
+        assert g_login.status_code == 200, g_login.text
+        gd = g_login.json()
+        assert gd["provider"] == "google"
+        assert gd["is_new_user"] is True
+        assert gd["onboarding_completed"] is True
+        assert gd["user"]["email"] == g_email
+
+        # Facebook login with verified matching email links cleanly to same FitHub user
+        fb_login = client.post(
+            "/api/v1/auth/oauth/login",
+            json={"provider": "facebook", "access_token": "valid-fb-tok"},
+        )
+        assert fb_login.status_code == 200, fb_login.text
+        assert fb_login.json()["is_new_user"] is False
+        assert fb_login.json()["user"]["id"] == gd["user"]["id"]
+
+        # Apple/iOS login creates its own account cleanly
+        ap_login = client.post(
+            "/api/v1/auth/oauth/login",
+            json={"provider": "apple", "id_token": "valid-apple-jwt", "full_name": "Asha Apple"},
+        )
+        assert ap_login.status_code == 200, ap_login.text
+        assert ap_login.json()["provider"] == "apple"
+        assert ap_login.json()["user"]["full_name"] == "Asha Apple"
+
+        # Instagram Business login with unverified fallback_email must NEVER hijack existing g_email account
+        ig_login = client.post(
+            "/api/v1/auth/oauth/login",
+            json={"provider": "instagram", "access_token": "valid-ig-tok", "fallback_email": g_email},
+        )
+        assert ig_login.status_code == 200, ig_login.text
+        assert ig_login.json()["user"]["id"] != gd["user"]["id"]
+        assert ig_login.json()["user"]["email"].endswith("@oauth.fithub.local")
+    finally:
+        get_settings.cache_clear()
+
+
+def test_relocated_weight_training_settings_persistence_and_generation_integration(client: TestClient):
+    # Register user completing the simplified 11-slide onboarding with default equipment/schedule
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"wt_settings_{uuid.uuid4().hex[:8]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Settings Relocation Tester",
+            "country_code": "IN",
+            "gender": "male",
+            "body_type": "mesomorph",
+            "diet_preference": "veg",
+            "age": 29,
+            "height_cm": 176.0,
+            "weight_kg": 74.0,
+            "fitness_level": "intermediate",
+            "primary_goal": "muscle_gain",
+            "available_equipment": ["dumbbell", "bodyweight"],
+            "training_location": "home",
+            "workout_days_per_week": 4,
+            "preferred_duration_min": 35,
+            "movement_restrictions": [],
+            "training_types": ["weight_training"],
+            "onboarding_completed": True,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    tok = reg.json()["access_token"]
+
+    initial_plan = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()
+    assert initial_plan["version"] == 1
+    assert initial_plan["days_per_week"] == 4
+    assert initial_plan["session_duration_min"] == 35
+
+    # Unchanged profile PATCH (e.g. saving Weight Training Settings with same values) must NOT bump plan version unnecessarily
+    noop_patch = client.patch(
+        "/api/v1/profile",
+        headers=_auth_header(tok),
+        json={
+            "available_equipment": ["dumbbell", "bodyweight"],
+            "training_location": "home",
+            "workout_days_per_week": 4,
+            "preferred_duration_min": 35,
+            "movement_restrictions": [],
+        },
+    )
+    assert noop_patch.status_code == 200
+    assert client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()["version"] == 1
+
+    # Update relocated Weight Training Settings (all 6 equipment types, schedule, duration, safety restrictions)
+    upd = client.patch(
+        "/api/v1/profile",
+        headers=_auth_header(tok),
+        json={
+            "available_equipment": ["dumbbell", "bands", "bench"],
+            "training_location": "home",
+            "workout_days_per_week": 5,
+            "preferred_duration_min": 20,
+            "movement_restrictions": ["knee"],
+        },
+    )
+    assert upd.status_code == 200, upd.text
+
+    # Dashboard reloads persisted values cleanly and leaves unrelated baseline intact
+    dash = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()
+    prof = dash["profile"]
+    assert prof["gender"] == "male"
+    assert prof["body_type"] == "mesomorph"
+    assert prof["diet_preference"] == "veg"
+    assert prof["age"] == 29
+    assert prof["height_cm"] == 176.0
+    assert prof["available_equipment"] == ["dumbbell", "bands", "bench"]
+    assert prof["workout_days_per_week"] == 5
+    assert prof["preferred_duration_min"] == 20
+    assert prof["movement_restrictions"] == ["knee"]
+
+    # Weekly plan & quick single-session generator both reflect updated settings
+    updated_plan = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()
+    assert updated_plan["version"] == 2
+    assert updated_plan["days_per_week"] == 5
+    assert updated_plan["session_duration_min"] == 20
+    assert len([s for s in updated_plan["sessions"] if not s["is_rest_day"]]) == 5
+    all_plan_ids = [ex["exercise_id"] for s in updated_plan["sessions"] if not s["is_rest_day"] for ex in s["prescribed_exercises"]]
+    assert not any(eid in {"ex-hw-squat", "ex-wt-split-squat"} for eid in all_plan_ids)
+
+    quick_wk = client.post(
+        "/api/v1/workouts/generate",
+        headers=_auth_header(tok),
+        json={"section": "heavy_weight", "mood_or_adapt": "standard"},
+    )
+    assert quick_wk.status_code == 200, quick_wk.text
+    wk = quick_wk.json()
+    assert wk["duration_min"] == 20
+    assert not any(ex["exercise_id"] in {"ex-hw-squat", "ex-wt-split-squat"} for ex in wk["exercises"])
+
+
+def test_stage0_subscription_security_razorpay_webhooks_and_alembic(client: TestClient, monkeypatch, tmp_path):
+    import hashlib
+    import hmac
+    import json
+    from pathlib import Path
+    from alembic import command as alembic_command
+    from alembic.config import Config as AlembicConfig
+    from sqlalchemy import create_engine as sa_create_engine, inspect as sa_inspect, text
+    from app.config import get_settings
+    from app.database import engine
+    from app.engines.payments import verify_gateway_signature
+
+    # 1. Fail-closed signature check + SQLite PRAGMA foreign_keys=ON (S0-05 / S0-06)
+    assert verify_gateway_signature(order_id="ord_1", payment_id="pay_1", signature="", secret="") is False
+    assert verify_gateway_signature(order_id="ord_1", payment_id="pay_1", signature="any", secret="") is False
+    with engine.connect() as conn:
+        assert conn.execute(text("PRAGMA foreign_keys")).scalar() == 1
+
+    # 2. Clean DB initialized purely by Alembic upgrade head creates all canonical tables
+    mig_db = tmp_path / "alembic_verify.db"
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = AlembicConfig(str(backend_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    alembic_cfg.set_main_option("sqlalchemy.url", f"sqlite:///{mig_db}")
+    alembic_command.upgrade(alembic_cfg, "head")
+    mig_engine = sa_create_engine(f"sqlite:///{mig_db}")
+    tables = set(sa_inspect(mig_engine).get_table_names())
+    assert {"users", "user_profiles", "payment_orders", "payment_webhook_events", "workout_plans", "user_oauth_identities"}.issubset(tables)
+    mig_engine.dispose()
+
+    # 3. Order ownership, replay prevention & Razorpay HMAC verification
+    u1 = client.post(
+        "/api/v1/auth/register",
+        json={"email": f"pay1_{uuid.uuid4().hex[:8]}@fithub.in", "password": "Password123!", "full_name": "Pay One"},
+    ).json()["access_token"]
+    u2 = client.post(
+        "/api/v1/auth/register",
+        json={"email": f"pay2_{uuid.uuid4().hex[:8]}@fithub.in", "password": "Password123!", "full_name": "Pay Two"},
+    ).json()["access_token"]
+
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_stage0")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "rzp_secret_stage0_key")
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", "rzp_webhook_stage0_sec")
+    get_settings.cache_clear()
+    try:
+        ord_res = client.post(
+            "/api/v1/payments/checkout/create-order",
+            headers=_auth_header(u1),
+            json={"plan_id": "plan-pro-monthly", "payment_method": "upi_autopay"},
+        )
+        assert ord_res.status_code == 200
+        order_id = ord_res.json()["order_id"]
+
+        # Another user cannot claim user 1's order (403 IDOR block)
+        idor = client.post(
+            "/api/v1/payments/checkout/verify",
+            headers=_auth_header(u2),
+            json={"plan_id": "plan-pro-monthly", "order_id": order_id, "payment_id": "pay_x", "signature": "bad", "auto_debit_consent": True},
+        )
+        assert idor.status_code == 403 and idor.json()["error"]["code"] == "HTTP_403"
+
+        # Invalid HMAC signature rejected (400)
+        bad_sig = client.post(
+            "/api/v1/payments/checkout/verify",
+            headers=_auth_header(u1),
+            json={"plan_id": "plan-pro-monthly", "order_id": order_id, "payment_id": "pay_real_1", "signature": "forged", "auto_debit_consent": True},
+        )
+        assert bad_sig.status_code == 400
+
+        # Valid HMAC activates Pro once; replaying identical order fails with 409
+        valid_sig = hmac.new(b"rzp_secret_stage0_key", f"{order_id}|pay_real_1".encode("utf-8"), hashlib.sha256).hexdigest()
+        ok_ver = client.post(
+            "/api/v1/payments/checkout/verify",
+            headers=_auth_header(u1),
+            json={"plan_id": "plan-pro-monthly", "order_id": order_id, "payment_id": "pay_real_1", "signature": valid_sig, "auto_debit_consent": True},
+        )
+        assert ok_ver.status_code == 200 and ok_ver.json()["subscription_tier"] == "pro"
+
+        replay = client.post(
+            "/api/v1/payments/checkout/verify",
+            headers=_auth_header(u1),
+            json={"plan_id": "plan-pro-monthly", "order_id": order_id, "payment_id": "pay_real_1", "signature": valid_sig, "auto_debit_consent": True},
+        )
+        assert replay.status_code == 409
+
+        # Member can still downgrade cleanly to plan-free via /subscriptions/switch
+        # Webhook refund.processed revokes tier idempotently
+        wh_body = json.dumps({"event": "refund.processed", "payload": {"payment": {"entity": {"order_id": order_id}}}}).encode("utf-8")
+        wh_sig = hmac.new(b"rzp_webhook_stage0_sec", wh_body, hashlib.sha256).hexdigest()
+        wh1 = client.post(
+            "/api/v1/payments/webhook",
+            content=wh_body,
+            headers={"X-Razorpay-Signature": wh_sig, "X-Razorpay-Event-Id": "evt_refund_01"},
+        )
+        assert wh1.status_code == 200 and wh1.json()["duplicate_ignored"] is False
+        assert client.get("/api/v1/auth/me", headers=_auth_header(u1)).json()["subscription_tier"] == "free"
+
+        # Replaying same X-Razorpay-Event-Id is idempotently ignored
+        wh2 = client.post(
+            "/api/v1/payments/webhook",
+            content=wh_body,
+            headers={"X-Razorpay-Signature": wh_sig, "X-Razorpay-Event-Id": "evt_refund_01"},
+        )
+        assert wh2.status_code == 200 and wh2.json()["duplicate_ignored"] is True
+    finally:
+        get_settings.cache_clear()
+
+
+def test_stage1_three_phase_sessions_perfect_week_and_transient_adapt(client: TestClient):
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"s1_runner_{uuid.uuid4().hex[:8]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Stage1 Runner",
+            "fitness_level": "intermediate",
+            "primary_goal": "muscle_gain",
+            "workout_days_per_week": 4,
+            "preferred_duration_min": 45,
+            "available_equipment": ["barbell", "dumbbell", "bench", "machine"],
+            "training_types": ["weight_training"],
+            "onboarding_completed": True,
+        },
+    )
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+
+    plan = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()
+    assert plan["perfect_week"] == {"completed_days": 0, "planned_days": 4, "skipped_days": 0, "is_perfect_so_far": True}
+    first_active = next(s for s in plan["sessions"] if not s["is_rest_day"])
+    rest_day = next(s for s in plan["sessions"] if s["is_rest_day"])
+    assert len(first_active["warmup_steps"]) >= 2
+    assert len(first_active["cooldown_steps"]) >= 2
+    assert len(first_active["prescribed_exercises"][0]["how_to_perform"]) >= 2
+    assert len(first_active["prescribed_exercises"][0]["warmup_sets"]) >= 1
+    assert rest_day["warmup_steps"] == [] and rest_day["cooldown_steps"] == []
+
+    # Transient Adapt Session excludes sore muscle ("Chest") & shortens session without bumping persisted plan version
+    adapted = client.post(
+        f"/api/v1/plans/weight-training/sessions/{first_active['id']}/adapt",
+        headers=_auth_header(tok),
+        json={"mode": "express_15m", "excluded_muscles": ["Chest"]},
+    )
+    assert adapted.status_code == 200, adapted.text
+    ad = adapted.json()
+    assert ad["transient_override"] is True
+    assert ad["session_duration_min"] == 20
+    assert all(ex["primary_muscle"].lower() != "chest" for ex in ad["prescribed_exercises"])
+
+    # Persisted plan remains v1 intact and completing a session updates perfect_week
+    assert client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()["version"] == 1
+    comp = client.post(
+        "/api/v1/workouts/complete",
+        headers=_auth_header(tok),
+        json={
+            "planned_session_id": first_active["id"],
+            "routine_title": first_active["focus_title"],
+            "category": "strength",
+            "duration_min": 40,
+            "completion_status": "completed",
+            "difficulty_rating": "appropriate",
+            "sets": [],
+        },
+    )
+    assert comp.status_code == 200
+    after = client.get("/api/v1/plans/weight-training/active", headers=_auth_header(tok)).json()
+    assert after["perfect_week"]["completed_days"] == 1
+    assert after["perfect_week"]["is_perfect_so_far"] is True
+
+
+def test_stage2_food_catalog_eating_out_and_dpdp_export(client: TestClient):
+    # Vegan user with soy allergy gets vegan, soy-free swaps & expanded household foods
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"s2_diet_{uuid.uuid4().hex[:8]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Stage2 Tester",
+            "country_code": "IN",
+            "diet_preference": "vegan",
+            "allergies": ["soy"],
+            "training_types": ["weight_training"],
+            "onboarding_completed": True,
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    tok = reg.json()["access_token"]
+    uid = reg.json()["user"]["id"]
+
+    # Expanded Indian household food catalog is searchable (katori / bowl / roti)
+    foods_dosa = client.get("/api/v1/foods?q=dosa").json()["foods"]
+    assert any("sambar" in f["serving_label"].lower() or "katori" in f["serving_label"].lower() for f in foods_dosa)
+    foods_curd = client.get("/api/v1/foods?q=curd").json()["foods"]
+    assert any("katori" in f["serving_label"].lower() for f in foods_curd)
+
+    # Eating Out smart swaps strictly respect vegan diet + soy allergy
+    eout = client.get("/api/v1/diet/eating-out", headers=_auth_header(tok))
+    assert eout.status_code == 200, eout.text
+    payload = eout.json()
+    assert len(payload["household_portions"]) >= 4
+    swap_ids = {s["id"] for s in payload["swaps"]}
+    assert "eo-north-dal-roti" in swap_ids
+    assert "eo-south-idli-dosa" in swap_ids
+    assert "eo-north-chicken" not in swap_ids
+    assert "eo-south-egg-appam" not in swap_ids
+    assert "eo-north-tandoori-paneer" not in swap_ids
+    assert "eo-cafe-bowl" not in swap_ids  # soy allergen filtered out cleanly
+
+    # Category filter returns matching category only
+    eout_south = client.get("/api/v1/diet/eating-out?category=south_indian", headers=_auth_header(tok)).json()
+    assert all(s["category"] == "south_indian" for s in eout_south["swaps"])
+
+    # Log a meal and verify DPDP self-service JSON export contains user's records without secrets
+    ml = client.post(
+        "/api/v1/meals/log",
+        headers=_auth_header(tok),
+        json={
+            "meal_slot": "lunch",
+            "food_name": "Yellow Dal Tadka + 2 Phulkas",
+            "servings": 1.0,
+            "calories_kcal": 365,
+            "protein_g": 16.5,
+            "carbs_g": 60.0,
+            "fat_g": 6.2,
+            "source_method": "search",
+        },
+    )
+    assert ml.status_code == 200
+
+    # Also log one workout and enroll in 90-day challenge so export exercises every collection
+    c90 = client.post("/api/v1/challenges/consistency-90/start", headers=_auth_header(tok), json={"timezone_name": "Asia/Kolkata"})
+    assert c90.status_code == 200
+    wl = client.post(
+        "/api/v1/workouts/complete",
+        headers=_auth_header(tok),
+        json={"routine_title": "Stage2 Push Test", "category": "strength", "duration_min": 30, "sets": []},
+    )
+    assert wl.status_code == 200
+
+    exp = client.get("/api/v1/account/export", headers=_auth_header(tok))
+    assert exp.status_code == 200, exp.text
+    exp_json = exp.json()
+    assert exp_json["schema_version"] == "fithub-dpdp-export-v1"
+    assert exp_json["account"]["id"] == uid
+    assert "password_hash" not in json.dumps(exp_json)
+    assert exp_json["profile"]["diet_preference"] == "vegan"
+    assert len(exp_json["meal_logs"]) == 1
+    assert exp_json["meal_logs"][0]["food_name"] == "Yellow Dal Tadka + 2 Phulkas"
+    assert len(exp_json["workout_logs"]) == 1
+    assert len(exp_json["consistency_challenge_90"]) == 1
+
+
+def test_stage3_athlete_score_pillars_and_weekly_digest(client: TestClient):
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"s3_fas_{uuid.uuid4().hex[:8]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Stage3 Athlete",
+            "country_code": "IN",
+            "weight_kg": 75.0,
+            "workout_days_per_week": 4,
+            "training_types": ["weight_training"],
+            "onboarding_completed": True,
+        },
+    )
+    assert reg.status_code == 201
+    tok = reg.json()["access_token"]
+
+    # Brand new user with zero logged workouts must not get fabricated strength/consistency scores
+    fas_zero = client.get("/api/v1/analytics/athlete-score", headers=_auth_header(tok))
+    assert fas_zero.status_code == 200, fas_zero.text
+    z = fas_zero.json()
+    assert z["workouts_90d"] == 0
+    assert z["athlete_tier"] == "Baseline Ready"
+    pillars_zero = {p["id"]: p["score"] for p in z["pillars"]}
+    assert pillars_zero["consistency"] == 0
+    assert pillars_zero["strength"] == 0
+    assert pillars_zero["volume"] == 0
+    assert pillars_zero["form"] == 0
+    assert z["weekly_digest"]["workouts_completed_7d"] == 0
+
+    # Complete a real weighted workout + feedback + meal and confirm FAS + Digest compute from real records
+    done = client.post(
+        "/api/v1/workouts/complete",
+        headers=_auth_header(tok),
+        json={
+            "routine_title": "Barbell Push Strength",
+            "category": "strength",
+            "duration_min": 42,
+            "completion_status": "completed",
+            "difficulty_rating": "appropriate",
+            "sets": [
+                {"exercise_name": "Barbell Bench Press", "muscle_group": "Chest", "weight_kg": 60.0, "reps": 8, "rpe": 8.0},
+                {"exercise_name": "Barbell Bench Press", "muscle_group": "Chest", "weight_kg": 60.0, "reps": 8, "rpe": 8.5},
+            ],
+        },
+    )
+    assert done.status_code == 200, done.text
+
+    fas_after = client.get("/api/v1/analytics/athlete-score", headers=_auth_header(tok)).json()
+    assert fas_after["workouts_90d"] == 1
+    assert fas_after["prs_tracked"] == 1
+    assert fas_after["athlete_score"] > 0
+    assert fas_after["athlete_tier"] in {"Rookie", "Challenger", "Contender", "Apex Athlete"}
+    pillars_after = {p["id"]: p["score"] for p in fas_after["pillars"]}
+    assert pillars_after["consistency"] > 0
+    assert pillars_after["strength"] > 0
+    assert pillars_after["form"] == 100
+    assert fas_after["weekly_digest"]["workouts_completed_7d"] == 1
+    assert fas_after["weekly_digest"]["minutes_trained_7d"] == 42
+    assert fas_after["weekly_digest"]["total_volume_kg_7d"] == 960.0
+    assert fas_after["weekly_digest"]["prs_earned_7d"] == 1
+
+    # Also embedded on /api/v1/dashboard without breaking existing payload
+    dash = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()
+    assert dash["athlete_score_summary"]["athlete_score"] == fas_after["athlete_score"]

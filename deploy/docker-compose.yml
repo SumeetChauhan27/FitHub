@@ -8,7 +8,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-strong-password}
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ../sql/fithub_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
 
   api:
     build:
@@ -17,10 +16,13 @@ services:
     restart: unless-stopped
     depends_on:
       - postgres
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     environment:
+      FITHUB_ENV: ${FITHUB_ENV:-production}
       FITHUB_DATABASE_URL: postgresql+psycopg2://fithub:${POSTGRES_PASSWORD:-change-me-strong-password}@postgres:5432/fithub
-      FITHUB_JWT_SECRET: ${FITHUB_JWT_SECRET:-replace-with-openssl-rand-hex-32-key}
+      FITHUB_JWT_SECRET: ${FITHUB_JWT_SECRET:-}
       FITHUB_ALLOW_DEMO_PROFILES: ${FITHUB_ALLOW_DEMO_PROFILES:-false}
+      FITHUB_CORS_ORIGINS: ${FITHUB_CORS_ORIGINS:-}
     ports:
       - "8000:8000"
 

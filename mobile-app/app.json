@@ -10,18 +10,23 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.fithub.app",
-      "infoPlist": {
-        "NSMotionUsageDescription": "Tracks daily steps and cadence smoothly across runs and workouts.",
-        "NSLocationWhenInUseUsageDescription": "Records outdoor GPS routes, splits, and segments."
-      }
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.fithub.app",
-      "permissions": [
-        "ACCESS_FINE_LOCATION",
-        "ACTIVITY_RECOGNITION"
-      ]
+      "permissions": []
     },
-    "plugins": []
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#0A84FF"
+        }
+      ],
+      "expo-web-browser",
+      "expo-apple-authentication",
+      "expo-status-bar",
+      "expo-secure-store"
+    ]
   }
 }

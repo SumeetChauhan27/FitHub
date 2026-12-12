@@ -37,23 +37,25 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def create_access_token(user_id: str, email: str, role: str) -> str:
+    current_settings = get_settings()
     now = dt.datetime.now(dt.timezone.utc)
     payload = {
         "sub": user_id,
         "email": email,
         "role": role,
         "iat": int(now.timestamp()),
-        "exp": int((now + dt.timedelta(minutes=settings.jwt_expire_minutes)).timestamp()),
+        "exp": int((now + dt.timedelta(minutes=current_settings.jwt_expire_minutes)).timestamp()),
     }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return jwt.encode(payload, current_settings.jwt_secret, algorithm=current_settings.jwt_algorithm)
 
 
 def decode_token(token: str) -> dict:
+    current_settings = get_settings()
     try:
         return jwt.decode(
             token,
-            settings.jwt_secret,
-            algorithms=[settings.jwt_algorithm],
+            current_settings.jwt_secret,
+            algorithms=[current_settings.jwt_algorithm],
             options={"require": ["sub", "exp"]},
         )
     except jwt.InvalidTokenError as exc:

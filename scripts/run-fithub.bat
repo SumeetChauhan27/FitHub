@@ -3,7 +3,8 @@ setlocal EnableExtensions
 
 pushd "%~dp0.." >nul
 set "ROOT=%CD%"
-set "VENV_PY=%ROOT%\.venv\Scripts\python.exe"
+set "VENV_DIR=%USERPROFILE%\.venvs\fithub"
+set "VENV_PY=%VENV_DIR%\Scripts\python.exe"
 
 if exist "%USERPROFILE%\.local\bin\uv.exe" set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 
@@ -20,7 +21,8 @@ if "%NEED_INSTALL%"=="1" (
     where uv >nul 2>&1
     if %ERRORLEVEL% EQU 0 (
         if not exist "%VENV_PY%" (
-            uv venv "%ROOT%\.venv" --python 3.12 || uv venv "%ROOT%\.venv"
+            if not exist "%USERPROFILE%\.venvs" mkdir "%USERPROFILE%\.venvs"
+            uv venv "%VENV_DIR%" --python 3.12 || uv venv "%VENV_DIR%"
             if errorlevel 1 goto :setup_fail
         )
         uv pip install --python "%VENV_PY%" -r "%ROOT%\backend\requirements.txt"
@@ -47,7 +49,8 @@ if "%NEED_INSTALL%"=="1" (
             goto :setup_fail
         )
         if not exist "%VENV_PY%" (
-            "%REAL_PY%" -m venv "%ROOT%\.venv"
+            if not exist "%USERPROFILE%\.venvs" mkdir "%USERPROFILE%\.venvs"
+            "%REAL_PY%" -m venv "%VENV_DIR%"
             if errorlevel 1 goto :setup_fail
         )
         "%VENV_PY%" -m pip install -r "%ROOT%\backend\requirements.txt"

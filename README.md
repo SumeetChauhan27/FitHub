@@ -22,6 +22,6 @@ FitHub merges signature experiences from:
 
 ## Quick Start on Windows
 Double-click **`START_FITHUB.bat`** (or run `.\START_FITHUB.bat` inside PowerShell/CMD).
-- Automatically creates `.venv` via `uv` or Python, installs `backend/requirements.txt`, starts the backend on `http://127.0.0.1:8000`, and opens your browser automatically.
+- Automatically creates a Python venv at `%USERPROFILE%\.venvs\fithub` via `uv` or Python, installs `backend/requirements.txt`, starts the backend on `http://127.0.0.1:8000`, and opens your browser automatically.
 - Run automated tests anytime via **`.\scripts\run-tests.bat`**.
 - Interactive OpenAPI Swagger reference: **`http://127.0.0.1:8000/docs`**.

@@ -8,19 +8,27 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/mobile_config.test.mjs"
+    "test": "node tests/mobile_config.test.mjs && node tests/units.test.mjs && node tests/notifications.test.mjs && node tests/catalog_selection.test.mjs"
   },
   "dependencies": {
-    "@react-native-async-storage/async-storage": "2.1.2",
-    "expo": "~53.0.0",
-    "expo-status-bar": "~2.2.3",
-    "react": "19.0.0",
-    "react-native": "0.79.2",
-    "react-native-svg": "15.11.2"
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "expo": "~58.1.3",
+    "expo-apple-authentication": "~58.0.3",
+    "expo-auth-session": "~58.0.20",
+    "expo-crypto": "~58.0.9",
+    "expo-notifications": "~58.1.11",
+    "expo-secure-store": "~58.0.4",
+    "expo-status-bar": "~58.0.6",
+    "expo-web-browser": "~58.1.0",
+    "i18n-iso-countries": "^7.14.0",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0"
   },
   "devDependencies": {
-    "@types/react": "~19.0.10",
-    "typescript": "~5.8.3"
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
   },
   "private": true
 }

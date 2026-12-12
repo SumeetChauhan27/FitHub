@@ -1,45 +1,195 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Dict, List
 
 from ..models import FoodItem
 from .physiology import compute_bmr_tdee_and_macros
 
 
-COUNTRY_NAMES = {
-    "IN": "India",
-    "US": "United States",
-    "GB": "United Kingdom",
-    "AE": "UAE / Middle East",
-    "JP": "Japan",
-    "FR": "France / Mediterranean",
-    "AU": "Australia",
-    "CA": "Canada",
-}
+_COUNTRY_JSON_PATH = Path(__file__).resolve().parent.parent / "data" / "countries_en.json"
+if _COUNTRY_JSON_PATH.exists():
+    COUNTRY_NAMES: Dict[str, str] = json.loads(_COUNTRY_JSON_PATH.read_text(encoding="utf-8"))
+else:
+    COUNTRY_NAMES = {
+        "IN": "India",
+        "US": "United States of America",
+        "GB": "United Kingdom",
+        "AE": "United Arab Emirates",
+        "JP": "Japan",
+        "FR": "France",
+        "AU": "Australia",
+        "CA": "Canada",
+    }
 
 DIET_COMPATIBILITY = {
-    "veg": {"veg", "vegetarian", "vegan"},
-    "vegetarian": {"veg", "vegetarian", "vegan"},
+    "veg": {"veg", "vegetarian", "vegan", "jain", "sattvic"},
+    "vegetarian": {"veg", "vegetarian", "vegan", "jain", "sattvic"},
+    "lacto_vegetarian": {"veg", "vegetarian", "vegan", "jain", "sattvic"},
+    "jain_vegetarian": {"jain", "sattvic", "vegan"},
     "vegan": {"vegan"},
-    "eggetarian": {"veg", "vegetarian", "vegan", "eggetarian"},
+    "plant_based": {"veg", "vegan", "jain", "sattvic"},
+    "eggetarian": {"veg", "vegetarian", "vegan", "eggetarian", "jain", "sattvic"},
+    "lacto_ovo_vegetarian": {"veg", "vegetarian", "vegan", "eggetarian", "jain", "sattvic"},
     "pescatarian": {"veg", "vegetarian", "vegan", "pescatarian", "eggetarian"},
+    "flexitarian": {"veg", "vegetarian", "vegan", "pescatarian", "eggetarian", "non_veg", "omnivore"},
     "non_veg": {"veg", "vegetarian", "vegan", "eggetarian", "pescatarian", "non_veg", "omnivore"},
     "omnivore": {"veg", "vegetarian", "vegan", "eggetarian", "pescatarian", "non_veg", "omnivore"},
     "halal": {"veg", "vegetarian", "vegan", "halal"},
+    "kosher": {"veg", "vegetarian", "vegan", "pescatarian", "eggetarian"},
+    "mediterranean": {"veg", "vegetarian", "vegan", "pescatarian", "non_veg", "omnivore", "mediterranean"},
+    "dash": {"veg", "vegetarian", "vegan", "pescatarian", "non_veg", "omnivore", "dash"},
+    "ketogenic": {"veg", "non_veg", "omnivore", "keto"},
+    "low_carb": {"veg", "non_veg", "omnivore", "keto", "low_carb"},
+    "low_fat": {"veg", "vegetarian", "vegan", "low_fat"},
+    "paleo": {"non_veg", "omnivore", "pescatarian", "paleo"},
+    "whole_food": {"veg", "vegetarian", "vegan", "eggetarian", "pescatarian", "non_veg", "omnivore"},
+    "high_protein": {"veg", "vegetarian", "vegan", "eggetarian", "pescatarian", "non_veg", "omnivore", "high_protein"},
+    "dairy_free": {"veg", "vegan", "eggetarian", "pescatarian", "non_veg", "omnivore"},
+    "gluten_free": {"veg", "vegan", "eggetarian", "pescatarian", "non_veg", "omnivore"},
 }
 
+DIRECTLY_FILTERED_DIETS = set(DIET_COMPATIBILITY.keys())
+
+HOUSEHOLD_PORTION_GUIDES = [
+    {"unit": "1 katori", "metric": "150 ml", "examples": "Cooked dal, curd/dahi, rajma, raita, sabzi"},
+    {"unit": "1 medium roti / phulka", "metric": "35 g atta (~85 kcal)", "examples": "2 rotis ≈ 170 kcal, 5.5g protein"},
+    {"unit": "1 bowl", "metric": "250–300 ml", "examples": "Kanda poha, vegetable upma, khichdi, oats"},
+    {"unit": "1 palm / deck portion", "metric": "120–150 g cooked", "examples": "Grilled paneer, tofu, chicken breast, fish fillet"},
+]
+
+EATING_OUT_SWAPS = [
+    {
+        "id": "eo-north-tandoori-paneer",
+        "category": "north_indian",
+        "category_label": "North Indian / Tandoor",
+        "avoid_or_heavy": "Paneer Butter Masala + 2 Butter Naan (~890 kcal)",
+        "smart_swap": "Tandoori Paneer Tikka (180g) + 2 Tandoori Roti + Mint Chutney",
+        "serving_note": "Ask for no extra butter brush on rotis",
+        "est_kcal": 495,
+        "est_protein_g": 29.0,
+        "why_better": "Cuts ~390 kcal of cream/refined flour while keeping protein high.",
+        "diet_tags": ["veg", "vegetarian", "lacto_vegetarian", "halal", "high_protein"],
+        "allergens": ["dairy", "gluten"],
+    },
+    {
+        "id": "eo-north-dal-roti",
+        "category": "north_indian",
+        "category_label": "North Indian / Tandoor",
+        "avoid_or_heavy": "Dal Makhani + Jeera Rice + Papad (~760 kcal)",
+        "smart_swap": "Yellow Dal Tadka (1.5 katori) + 2 Plain Phulkas + Kachumber Salad",
+        "serving_note": "Ask for light tempering (1 tsp ghee/oil max)",
+        "est_kcal": 430,
+        "est_protein_g": 18.5,
+        "why_better": "Whole-grain rotis + plain dal boost fiber and cut heavy cream calories.",
+        "diet_tags": ["veg", "vegetarian", "vegan", "plant_based", "jain", "sattvic", "halal"],
+        "allergens": ["gluten"],
+    },
+    {
+        "id": "eo-north-chicken",
+        "category": "north_indian",
+        "category_label": "North Indian / Tandoor",
+        "avoid_or_heavy": "Butter Chicken + Garlic Naan (~920 kcal)",
+        "smart_swap": "Half Tandoori Chicken + Green Salad + 1 Plain Tandoori Roti",
+        "serving_note": "Choose chest/breast pieces & skip creamy gravy",
+        "est_kcal": 465,
+        "est_protein_g": 46.0,
+        "why_better": "Nearly doubles lean protein-per-calorie ratio.",
+        "diet_tags": ["non_veg", "omnivore", "halal", "high_protein", "low_carb"],
+        "allergens": ["gluten"],
+    },
+    {
+        "id": "eo-south-idli-dosa",
+        "category": "south_indian",
+        "category_label": "South Indian",
+        "avoid_or_heavy": "Medu Vada + Ghee Roast Dosa (~710 kcal)",
+        "smart_swap": "3 Steamed Idlis OR 1 Plain Sada Dosa + Extra Sambar (2 katoris)",
+        "serving_note": "Go easy on coconut chutney (1 tbsp max)",
+        "est_kcal": 340,
+        "est_protein_g": 12.0,
+        "why_better": "Steaming + lentil-rich sambar cuts deep-fried oil by ~70%.",
+        "diet_tags": ["veg", "vegetarian", "vegan", "plant_based", "jain", "sattvic", "halal"],
+        "allergens": [],
+    },
+    {
+        "id": "eo-south-egg-appam",
+        "category": "south_indian",
+        "category_label": "South Indian",
+        "avoid_or_heavy": "Parotta + Creamy Kurma (~690 kcal)",
+        "smart_swap": "2 Appams / Kal Dosas + Boiled Egg Roast (2 eggs)",
+        "serving_note": "Ask for roasted masala instead of coconut-oil fry",
+        "est_kcal": 410,
+        "est_protein_g": 18.0,
+        "why_better": "Adds complete egg protein and lighter fermented batter carbs.",
+        "diet_tags": ["eggetarian", "non_veg", "omnivore", "halal"],
+        "allergens": ["egg"],
+    },
+    {
+        "id": "eo-canteen-poha-sprouts",
+        "category": "canteen_street",
+        "category_label": "College / Office Canteen",
+        "avoid_or_heavy": "2 Samosas + Sweet Masala Chai (~620 kcal)",
+        "smart_swap": "Kanda Poha (1 bowl) OR Chana Masala Chaat + Unsweetened Chaas",
+        "serving_note": "Skip sev/bhujia topping for extra peanut/chana crunch",
+        "est_kcal": 295,
+        "est_protein_g": 11.5,
+        "why_better": "Avoids refined maida + trans fats while keeping afternoon energy steady.",
+        "diet_tags": ["veg", "vegetarian", "vegan", "plant_based", "sattvic", "halal"],
+        "allergens": ["peanut"],
+    },
+    {
+        "id": "eo-canteen-egg-roll",
+        "category": "canteen_street",
+        "category_label": "College / Office Canteen",
+        "avoid_or_heavy": "Double-Cheese Aloo Burger + Fries (~840 kcal)",
+        "smart_swap": "Whole-Wheat Single Roti Roll (Paneer / Egg Bhurji, no mayo)",
+        "serving_note": "Use mint-coriander chutney instead of creamy mayo",
+        "est_kcal": 390,
+        "est_protein_g": 21.0,
+        "why_better": "Saves 400+ kcal and swaps empty sauces for bioavailable protein.",
+        "diet_tags": ["eggetarian", "non_veg", "omnivore", "halal"],
+        "allergens": ["egg", "gluten"],
+    },
+    {
+        "id": "eo-cafe-bowl",
+        "category": "cafe_bowls",
+        "category_label": "Global Café & Bowls",
+        "avoid_or_heavy": "Creamy Alfredo Pasta + Frappe (~960 kcal)",
+        "smart_swap": "Grilled Tofu / Chicken Quinoa Salad (vinaigrette on side) + Americano",
+        "serving_note": "Dressing on the side saves ~150 kcal automatically",
+        "est_kcal": 410,
+        "est_protein_g": 28.0,
+        "why_better": "Balanced complex carbs, fiber, and lean protein without sugar crash.",
+        "diet_tags": ["veg", "vegetarian", "vegan", "plant_based", "non_veg", "omnivore", "halal", "high_protein"],
+        "allergens": ["soy"],
+    },
+]
+
 SNAP_FOOD_KNOWLEDGE = {
-    "dal": {"name": "Yellow Dal Tadka (1 bowl)", "kcal": 195, "p": 11.0, "c": 26.0, "f": 5.0},
-    "roti": {"name": "Whole Wheat Roti (2 pcs)", "kcal": 170, "p": 5.5, "c": 34.0, "f": 1.2},
-    "chapati": {"name": "Whole Wheat Chapati (2 pcs)", "kcal": 170, "p": 5.5, "c": 34.0, "f": 1.2},
-    "rice": {"name": "Steamed Basmati Rice (1 cup)", "kcal": 205, "p": 4.2, "c": 44.0, "f": 0.5},
+    "dal": {"name": "Yellow Dal Tadka (1 katori / 150ml)", "kcal": 180, "p": 10.5, "c": 24.0, "f": 4.5},
+    "roti": {"name": "Whole Wheat Roti (2 medium pcs)", "kcal": 170, "p": 5.5, "c": 34.0, "f": 1.2},
+    "chapati": {"name": "Whole Wheat Chapati (2 medium pcs)", "kcal": 170, "p": 5.5, "c": 34.0, "f": 1.2},
+    "rice": {"name": "Steamed Basmati Rice (1 bowl / 150g)", "kcal": 195, "p": 4.0, "c": 42.0, "f": 0.5},
     "paneer": {"name": "Grilled Paneer Tikka (150g)", "kcal": 295, "p": 21.0, "c": 7.0, "f": 20.0},
     "chicken": {"name": "Tandoori / Grilled Chicken Breast (150g)", "kcal": 245, "p": 39.0, "c": 3.0, "f": 8.0},
     "idli": {"name": "Steamed Idli & Sambar (3 pcs)", "kcal": 260, "p": 9.5, "c": 48.0, "f": 2.5},
+    "dosa": {"name": "Plain Sada Dosa + Sambar (1 medium)", "kcal": 245, "p": 7.5, "c": 40.0, "f": 5.5},
+    "khichdi": {"name": "Moong Dal Khichdi (1 bowl / 250g)", "kcal": 270, "p": 11.0, "c": 46.0, "f": 4.5},
+    "upma": {"name": "Vegetable Suji Upma (1 bowl)", "kcal": 240, "p": 6.5, "c": 38.0, "f": 6.5},
+    "chole": {"name": "Chole Masala (1 katori / 150g)", "kcal": 210, "p": 9.5, "c": 31.0, "f": 5.0},
+    "rajma": {"name": "Rajma Masala (1 katori / 150g)", "kcal": 205, "p": 10.0, "c": 30.0, "f": 4.5},
+    "sprouts": {"name": "Moong Sprouts Chaat (1 bowl / 150g)", "kcal": 165, "p": 11.5, "c": 24.0, "f": 2.0},
+    "egg white": {"name": "Boiled Egg Whites (4 whites)", "kcal": 68, "p": 14.4, "c": 0.8, "f": 0.2},
     "egg": {"name": "Boiled / Scrambled Eggs (2 large)", "kcal": 155, "p": 13.0, "c": 1.2, "f": 11.0},
     "oats": {"name": "Protein Oats & Berries (1 bowl)", "kcal": 320, "p": 18.0, "c": 45.0, "f": 7.0},
     "salad": {"name": "Garden Crunch Protein Salad", "kcal": 180, "p": 9.0, "c": 16.0, "f": 8.5},
-    "yogurt": {"name": "Greek Yogurt / Dahi Bowl (170g)", "kcal": 115, "p": 15.0, "c": 7.0, "f": 2.5},
+    "curd": {"name": "Plain Curd / Dahi (1 katori / 150g)", "kcal": 95, "p": 5.5, "c": 7.0, "f": 5.0},
+    "dahi": {"name": "Plain Curd / Dahi (1 katori / 150g)", "kcal": 95, "p": 5.5, "c": 7.0, "f": 5.0},
+    "chaas": {"name": "Spiced Buttermilk / Chaas (1 glass)", "kcal": 55, "p": 2.8, "c": 4.5, "f": 2.2},
+    "yogurt": {"name": "Greek Yogurt / Hung Curd Bowl (170g)", "kcal": 115, "p": 15.0, "c": 7.0, "f": 2.5},
+    "makhana": {"name": "Roasted Makhana (1 cup / 30g)", "kcal": 110, "p": 3.0, "c": 22.0, "f": 0.5},
+    "soya": {"name": "Soya Chunks Masala (150g cooked)", "kcal": 235, "p": 26.0, "c": 18.0, "f": 5.5},
     "salmon": {"name": "Grilled Salmon Fillet (150g)", "kcal": 310, "p": 34.0, "c": 0.0, "f": 18.5},
     "poha": {"name": "Kanda Poha (1 bowl)", "kcal": 250, "p": 6.5, "c": 41.0, "f": 6.5},
     "whey": {"name": "Protein Isolate Shake (1 scoop)", "kcal": 125, "p": 25.0, "c": 3.0, "f": 1.5},
@@ -48,11 +198,16 @@ SNAP_FOOD_KNOWLEDGE = {
 
 
 def is_food_compatible(food: FoodItem, diet_type: str, allergies: List[str]) -> bool:
-    allowed = DIET_COMPATIBILITY.get(diet_type.lower(), {"veg", "vegan", "non_veg", "omnivore"})
+    dt_clean = (diet_type or "veg").strip().lower()
+    allowed = DIET_COMPATIBILITY.get(dt_clean, {"veg", "vegan", "non_veg", "omnivore"})
     food_tags = {str(t).lower() for t in (food.diet_tags or [])}
     if not (food_tags & allowed):
         return False
     user_allergens = {str(a).lower() for a in (allergies or [])}
+    if dt_clean == "dairy_free":
+        user_allergens.add("dairy")
+    elif dt_clean == "gluten_free":
+        user_allergens.add("gluten")
     food_allergens = {str(a).lower() for a in (food.allergens or [])}
     if user_allergens & food_allergens:
         return False
@@ -132,10 +287,23 @@ def generate_personalized_diet_plan(
             "diet_tags": chosen.diet_tags,
         })
 
+    dt_clean = (diet_type or "veg").strip().lower()
+    if dt_clean.startswith("other:") or dt_clean == "other":
+        filter_status = "custom_template_fallback"
+        filter_note = "Custom diet saved to profile; recipe database uses balanced templates without custom filtering yet."
+    elif dt_clean in DIRECTLY_FILTERED_DIETS:
+        filter_status = "filtered_by_diet_tags"
+        filter_note = "Meals filtered using catalog diet tags and excluded allergies. Verify ingredients for clinical allergies."
+    else:
+        filter_status = "template_only"
+        filter_note = f"'{diet_type}' is stored on your profile; catalog currently serves balanced templates without specialty tags for this pattern."
+
     return {
         "country_code": cc,
         "country_name": COUNTRY_NAMES.get(cc, cc),
         "diet_type": diet_type,
+        "diet_filter_status": filter_status,
+        "diet_filter_note": filter_note,
         "metabolic_profile": calc,
         "total_planned_kcal": sum(m["calories_kcal"] for m in meals_out),
         "total_planned_protein_g": round(sum(m["protein_g"] for m in meals_out), 1),
@@ -205,4 +373,59 @@ def compute_calorie_equation(
             "fat_g": fat_g,
             "fat_target_g": fat_target,
         },
+    }
+
+
+def get_eating_out_guidance(
+    *,
+    diet_type: str,
+    primary_goal: str,
+    allergies: List[str],
+    category: str | None = None,
+) -> Dict:
+    """Return Indian & global Eating Out smart swaps filtered by diet and allergen safety (NEW-05)."""
+    dt_clean = (diet_type or "veg").strip().lower()
+    allowed = DIET_COMPATIBILITY.get(dt_clean, {"veg", "vegan", "non_veg", "omnivore"})
+    user_allergens = {str(a).strip().lower() for a in (allergies or []) if str(a).strip()}
+    if dt_clean == "dairy_free":
+        user_allergens.add("dairy")
+    elif dt_clean == "gluten_free":
+        user_allergens.add("gluten")
+
+    swaps: List[Dict] = []
+    for row in EATING_OUT_SWAPS:
+        if category and row["category"] != category:
+            continue
+        if not (set(row["diet_tags"]) & allowed):
+            continue
+        if user_allergens & set(row["allergens"]):
+            continue
+        # For vegan users, block any dairy/egg allergen items cleanly even if tagged broadly
+        if dt_clean == "vegan" and ({"dairy", "egg", "fish"} & set(row["allergens"])):
+            continue
+        swaps.append({
+            "id": row["id"],
+            "category": row["category"],
+            "category_label": row["category_label"],
+            "avoid_or_heavy": row["avoid_or_heavy"],
+            "smart_swap": row["smart_swap"],
+            "serving_note": row["serving_note"],
+            "est_kcal": row["est_kcal"],
+            "est_protein_g": row["est_protein_g"],
+            "why_better": row["why_better"],
+        })
+
+    return {
+        "diet_type": diet_type,
+        "primary_goal": primary_goal,
+        "disclaimer": "Estimates are general reference values for standard restaurant servings; oil/ghee quantities vary by kitchen.",
+        "household_portions": HOUSEHOLD_PORTION_GUIDES,
+        "categories": [
+            {"id": "all", "label": "All"},
+            {"id": "north_indian", "label": "North Indian / Tandoor"},
+            {"id": "south_indian", "label": "South Indian"},
+            {"id": "canteen_street", "label": "College / Canteen"},
+            {"id": "cafe_bowls", "label": "Global Café & Bowls"},
+        ],
+        "swaps": swaps,
     }

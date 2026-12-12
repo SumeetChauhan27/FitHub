@@ -64,6 +64,19 @@ class UserProfile(Base):
     allergies: Mapped[list] = mapped_column(JSON, default=list)
     workout_days_per_week: Mapped[int] = mapped_column(Integer, default=4)
     preferred_duration_min: Mapped[int] = mapped_column(Integer, default=35)
+    onboarding_completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    birth_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    birth_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    secondary_goals: Mapped[list] = mapped_column(JSON, default=list)
+    focus_muscles: Mapped[list] = mapped_column(JSON, default=list)
+    fitness_relationship: Mapped[str] = mapped_column(String(48), default="new")
+    training_journey: Mapped[str] = mapped_column(String(64), default="ultimate_strength")
+    training_types: Mapped[list] = mapped_column(JSON, default=lambda: ["weight_training"])
+    movement_restrictions: Mapped[list] = mapped_column(JSON, default=list)
+    disliked_exercises: Mapped[list] = mapped_column(JSON, default=list)
+    personalization_consent: Mapped[bool] = mapped_column(Boolean, default=True)
+    ml_training_consent: Mapped[bool] = mapped_column(Boolean, default=False)
+    reminders_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     daily_calorie_target: Mapped[int] = mapped_column(Integer, default=2100)
     protein_target_g: Mapped[int] = mapped_column(Integer, default=130)
     carbs_target_g: Mapped[int] = mapped_column(Integer, default=220)
@@ -248,9 +261,15 @@ class WorkoutRoutine(Base):
 
 class WorkoutLog(Base):
     __tablename__ = "workout_logs"
+    __table_args__ = (UniqueConstraint("user_id", "client_event_id", name="uq_workout_client_event"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("wl"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    client_event_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    plan_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    plan_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    completion_status: Mapped[str] = mapped_column(String(24), default="completed")  # completed, partial, skipped
+    difficulty_rating: Mapped[str | None] = mapped_column(String(24), nullable=True)  # too_easy, appropriate, too_difficult
     routine_title: Mapped[str] = mapped_column(String(120), nullable=False)
     category: Mapped[str] = mapped_column(String(32), default="strength")
     duration_min: Mapped[int] = mapped_column(Integer, default=30)
@@ -463,3 +482,269 @@ class CommunityPost(Base):
     metric_badge: Mapped[str] = mapped_column(String(80), default="")
     kudos_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class BadgeDefinition(Base):
+    """Five-category achievement catalog evaluated strictly from verified backend records."""
+
+    __tablename__ = "badge_definitions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # consistency, strength, endurance, nutrition, community
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(String(240), nullable=False)
+    criteria_label: Mapped[str] = mapped_column(String(180), nullable=False)
+    metric_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_value: Mapped[float] = mapped_column(Float, nullable=False)
+    tier: Mapped[str] = mapped_column(String(24), default="bronze")  # bronze, silver, gold, platinum
+    criteria_version: Mapped[int] = mapped_column(Integer, default=1)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class UserBadge(Base):
+    """Idempotent earned badge record referencing trusted event provenance."""
+
+    __tablename__ = "user_badges"
+    __table_args__ = (UniqueConstraint("user_id", "badge_id", name="uq_user_badge"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("ub"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    badge_id: Mapped[str] = mapped_column(ForeignKey("badge_definitions.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    progress_value: Mapped[float] = mapped_column(Float, default=0.0)
+    target_value: Mapped[float] = mapped_column(Float, default=1.0)
+    source_event_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    challenge_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reward_status: Mapped[str] = mapped_column(String(32), default="none")  # none, coins_awarded, pro_entitled
+    earned_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ConsistencyChallengeEnrollment(Base):
+    """Server-authoritative 90-day Consistency Challenge enrollment."""
+
+    __tablename__ = "consistency_challenge_enrollments"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("c90"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    start_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    timezone_name: Mapped[str] = mapped_column(String(64), default="UTC")
+    planned_workouts_per_week: Mapped[int] = mapped_column(Integer, default=4)
+    status: Mapped[str] = mapped_column(String(32), default="active")  # active, completed, failed
+    failure_reason: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class ConsistencyChallengeDay(Base):
+    """Per-day audit ledger for a 90-day Consistency Challenge enrollment."""
+
+    __tablename__ = "consistency_challenge_days"
+    __table_args__ = (
+        UniqueConstraint("enrollment_id", "day_number", name="uq_c90_day_num"),
+        UniqueConstraint("enrollment_id", "calendar_date", name="uq_c90_cal_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("c90d"))
+    enrollment_id: Mapped[str] = mapped_column(ForeignKey("consistency_challenge_enrollments.id", ondelete="CASCADE"), index=True)
+    day_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    calendar_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    day_status: Mapped[str] = mapped_column(String(24), nullable=False)  # workout_completed, planned_rest, missed
+    source_workout_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    evaluated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PromotionalEntitlement(Base):
+    """Auditable 30-day FitHub Pro reward entitlement (isolated from payment records)."""
+
+    __tablename__ = "promotional_entitlements"
+    __table_args__ = (UniqueConstraint("user_id", "source_type", "source_id", name="uq_promo_user_source"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("promo"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    tier_code: Mapped[str] = mapped_column(String(32), default="pro")
+    source_type: Mapped[str] = mapped_column(String(48), default="consistency_90d")
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    duration_days: Mapped[int] = mapped_column(Integer, default=30)
+    status: Mapped[str] = mapped_column(String(32), default="available")  # available, active, expired, revoked
+    starts_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    claimed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class NotificationPreference(Base):
+    """User-controlled notification switches, reminder window, quiet hours & lock-screen privacy."""
+
+    __tablename__ = "notification_preferences"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    master_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    workout_reminders_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    pr_milestones_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    challenge_activity_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    weekly_recap_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    reward_alerts_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    lock_screen_private_details: Mapped[bool] = mapped_column(Boolean, default=False)
+    reminder_hour: Mapped[int] = mapped_column(Integer, default=18)
+    reminder_minute: Mapped[int] = mapped_column(Integer, default=0)
+    quiet_hours_start: Mapped[str] = mapped_column(String(8), default="22:00")
+    quiet_hours_end: Mapped[str] = mapped_column(String(8), default="07:00")
+    timezone_name: Mapped[str] = mapped_column(String(64), default="UTC")
+    os_permission_status: Mapped[str] = mapped_column(String(24), default="undetermined")  # undetermined, granted, denied, revoked
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class NotificationDeviceToken(Base):
+    """Hashed device push token registry (never stores/logs plaintext tokens)."""
+
+    __tablename__ = "notification_device_tokens"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("ndev"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    platform: Mapped[str] = mapped_column(String(16), default="android")
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    token_preview: Mapped[str] = mapped_column(String(24), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    invalidated_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    last_seen_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class NotificationEvent(Base):
+    """Idempotent persisted notification event record with honest delivery status."""
+
+    __tablename__ = "notification_events"
+    __table_args__ = (UniqueConstraint("user_id", "dedupe_key", name="uq_user_notif_dedupe"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("ntf"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    dedupe_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(140), nullable=False)
+    body: Mapped[str] = mapped_column(String(320), nullable=False)
+    deep_link_tab: Mapped[str] = mapped_column(String(24), default="today")
+    deep_link_target: Mapped[str] = mapped_column(String(48), default="dashboard")
+    delivery_status: Mapped[str] = mapped_column(String(32), default="in_app_logged")
+    read_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class WorkoutPlan(Base):
+    """Persisted, versioned personalized Weight Training weekly/mesocycle plan."""
+
+    __tablename__ = "workout_plans"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("wpl"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    previous_plan_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    training_category: Mapped[str] = mapped_column(String(32), default="weight_training")
+    goal: Mapped[str] = mapped_column(String(64), default="recomposition")
+    fitness_level: Mapped[str] = mapped_column(String(32), default="beginner")
+    split_type: Mapped[str] = mapped_column(String(32), default="upper_lower")  # full_body, upper_lower, push_pull_legs
+    days_per_week: Mapped[int] = mapped_column(Integer, default=4)
+    session_duration_min: Mapped[int] = mapped_column(Integer, default=35)
+    start_date: Mapped[dt.date] = mapped_column(Date, default=lambda: dt.date.today())
+    review_date: Mapped[dt.date] = mapped_column(Date, default=lambda: dt.date.today() + dt.timedelta(days=28))
+    status: Mapped[str] = mapped_column(String(24), default="active")  # active, superseded, restored
+    engine_version: Mapped[str] = mapped_column(String(48), default="rules-wt-v1.0")
+    ml_model_version: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    rationale_summary: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PlannedWorkoutSession(Base):
+    """Day-by-day coherent session & rest-day schedule inside an active WorkoutPlan."""
+
+    __tablename__ = "planned_workout_sessions"
+    __table_args__ = (UniqueConstraint("plan_id", "day_index", name="uq_plan_day_idx"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("pws"))
+    plan_id: Mapped[str] = mapped_column(ForeignKey("workout_plans.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    day_index: Mapped[int] = mapped_column(Integer, nullable=False)  # 1..7
+    day_label: Mapped[str] = mapped_column(String(32), nullable=False)
+    is_rest_day: Mapped[bool] = mapped_column(Boolean, default=False)
+    focus_title: Mapped[str] = mapped_column(String(120), nullable=False)
+    target_muscles: Mapped[list] = mapped_column(JSON, default=list)
+    prescribed_exercises: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(24), default="pending")  # pending, completed, partial, skipped, rescheduled
+    completed_workout_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class WorkoutFeedbackEvent(Base):
+    """Structured user workout feedback & pain signal for safe adaptation & future ML readiness."""
+
+    __tablename__ = "workout_feedback_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("wfb"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    workout_log_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    plan_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    planned_session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    completion_status: Mapped[str] = mapped_column(String(24), default="completed")
+    difficulty_rating: Mapped[str] = mapped_column(String(24), default="appropriate")  # too_easy, appropriate, too_difficult
+    pain_flagged: Mapped[bool] = mapped_column(Boolean, default=False)
+    flagged_exercise_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pain_area: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    notes: Mapped[str] = mapped_column(String(280), default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PlanAdaptationEvent(Base):
+    """Transparent audit trail of why and how a user's WorkoutPlan adapted."""
+
+    __tablename__ = "plan_adaptation_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("pae"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    from_plan_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    to_plan_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    trigger_type: Mapped[str] = mapped_column(String(32), nullable=False)  # initial, progression, deload, pain_substitution, miss_reschedule, equipment_swap, manual_restore
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    changes_summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    evidence_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class UserOAuthIdentity(Base):
+    """Verified external OAuth subject mapping for Google, Apple/iOS, Facebook, or Instagram Business."""
+
+    __tablename__ = "user_oauth_identities"
+    __table_args__ = (UniqueConstraint("provider", "provider_subject", name="uq_oauth_provider_sub"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("oai"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_subject: Mapped[str] = mapped_column(String(190), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PaymentOrder(Base):
+    """Authoritative checkout order binding user_id + plan_id + amount before verification (S0-06)."""
+
+    __tablename__ = "payment_orders"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # order_fh_* or Razorpay order_id
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    plan_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    amount_inr: Mapped[int] = mapped_column(Integer, nullable=False)
+    payment_method: Mapped[str] = mapped_column(String(32), default="upi_autopay")
+    status: Mapped[str] = mapped_column(String(24), default="created")  # created, paid, refunded, failed
+    gateway_payment_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    paid_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PaymentWebhookEvent(Base):
+    """Idempotent ledger preventing duplicate Razorpay webhook processing (S0-06)."""
+
+    __tablename__ = "payment_webhook_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("pwh"))
+    event_id: Mapped[str] = mapped_column(String(120), unique=True, nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    processed_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

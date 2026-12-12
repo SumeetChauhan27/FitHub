@@ -37,8 +37,8 @@ def create_checkout_order(*, plan_id: str, amount_inr: int, billing_cycle: str, 
 
 
 def verify_gateway_signature(*, order_id: str, payment_id: str, signature: str, secret: str) -> bool:
-    if not secret:
-        return True  # Sandbox mode accepts simulated checkout without secret
+    if not secret or not order_id or not payment_id or not signature:
+        return False
     msg = f"{order_id}|{payment_id}".encode("utf-8")
     expected = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature)

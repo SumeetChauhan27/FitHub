@@ -13,6 +13,6 @@ This folder is the centralized context hub for **FitHub** (`d:\downloads\All\dec
 
 ## Quick Local Commands
 
-- **Backend tests:** `.\.venv\Scripts\python.exe -m pytest backend\tests\test_fithub_platform.py -v` (or `.\scripts\run-tests.bat`)
+- **Backend tests:** `C:\Users\Sumeet\.venvs\fithub\Scripts\python.exe -m pytest backend\tests\test_fithub_platform.py -v` (or `.\scripts\run-tests.bat`)
 - **Mobile typecheck & config test:** `Set-Location mobile-app; npm run typecheck; npm test`
 - **Start local backend + web preview:** `.\START_FITHUB.bat` (or `uvicorn app.main:app --host 127.0.0.1 --port 8000` inside `backend/`)

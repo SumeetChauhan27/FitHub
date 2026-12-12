@@ -1,6 +1,9 @@
 -- ============================================================================
+-- DEPRECATED REFERENCE ONLY (S0-05): Canonical schema is managed via
+-- backend/app/models.py + backend/alembic migrations (String(64) PKs).
+-- Do NOT mount directly into docker-entrypoint-initdb.d for ORM deployments.
 -- FitHub Global AI Fitness, Nutrition, Yoga & Coaching Platform
--- Production PostgreSQL / Supabase Schema (iOS + Android + Web + API)
+-- Production PostgreSQL / Supabase Schema Reference
 -- ============================================================================
 
 create extension if not exists "pgcrypto";

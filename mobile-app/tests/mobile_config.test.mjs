@@ -10,6 +10,7 @@ assert.equal(appJson.expo.name, "FitHub");
 assert.equal(appJson.expo.scheme, "fithub");
 assert.equal(appJson.expo.android.package, "com.fithub.app");
 assert.equal(appJson.expo.ios.bundleIdentifier, "com.fithub.app");
+assert.ok(JSON.stringify(appJson.expo.plugins || []).includes("expo-notifications"), "expo-notifications plugin must be registered");
 
 const easJson = JSON.parse(fs.readFileSync(path.join(root, "eas.json"), "utf8"));
 assert.equal(easJson.build.preview.android.buildType, "apk");
@@ -25,5 +26,70 @@ assert.ok(!appScreen.includes("OFFLINE_FALLBACK"), "Fake offline fallback user m
 assert.ok(!appScreen.includes("demo-login/demo-aarav"), "Hardcoded demo-aarav auto-login must not exist");
 assert.ok(appScreen.includes('"unauthenticated"'), "Unauthenticated sign-in state must exist");
 assert.ok(appScreen.includes("__DEV__"), "Any dev demo helper must be gated behind __DEV__");
+assert.ok(appScreen.includes("Permanent Baseline"), "Permanent baseline card must exist in Profile");
+assert.ok(appScreen.includes("Edit Height"), "Profile must provide explicit Edit Height flow");
+assert.ok(appScreen.includes("90-Day Consistency Challenge"), "Profile must surface 90-day challenge card");
+assert.ok(appScreen.includes("Badges & Achievements"), "Profile must surface 5-category badges card");
+assert.ok(appScreen.includes("Notifications & Quiet Hours"), "Profile must surface notification controls");
+assert.ok(appScreen.includes("SearchableSelectModal"), "FitHubApp must use SearchableSelectModal for Region & Diet");
+assert.ok(appScreen.includes("TrainingCategoryCard"), "FitHubApp must use TrainingCategoryCard for unified training selection");
+assert.ok(appScreen.includes("/api/v1/plans/weight-training/active"), "FitHubApp must load persisted Weight Training weekly plan");
+assert.ok(appScreen.includes("/api/v1/ml/readiness"), "FitHubApp must surface ML readiness / privacy controls");
+assert.ok(!appScreen.includes("\u{1F512}"), "FitHubApp must not render padlock emojis");
+
+const trainingCatalog = fs.readFileSync(path.join(root, "src", "data", "trainingCategories.ts"), "utf8");
+assert.ok(trainingCatalog.includes("Coming soon"), "Disabled training categories must explicitly state Coming soon");
+
+const appJson2 = JSON.parse(fs.readFileSync(path.join(root, "app.json"), "utf8"));
+assert.equal(appJson2.expo.ios.usesAppleSignIn, true, "Apple Sign-In entitlement must be enabled for iOS");
+assert.deepEqual(appJson2.expo.android.permissions, [], "Unused location/motion Android permissions must be removed until Health Connect ships (S0-07)");
+assert.ok(JSON.stringify(appJson2.expo.plugins || []).includes("expo-secure-store"), "expo-secure-store plugin must be registered");
+
+const apiService = fs.readFileSync(path.join(root, "src", "services", "api.ts"), "utf8");
+assert.ok(apiService.includes("your_pc_ip"), "API host resolver must reject placeholder YOUR_PC_IP strings");
+assert.ok(apiService.includes("expo-secure-store"), "Mobile auth token persistence must use expo-secure-store on native");
+assert.ok(apiService.includes("15000"), "API requests must enforce 15s timeout (S0-04)");
+assert.ok(apiService.includes("!IS_DEV"), "Release builds must reject localhost/empty EXPO_PUBLIC_API_URL (S0-04)");
+
+assert.ok(appScreen.includes("SocialAuthButtons"), "FitHubApp must render SocialAuthButtons on Sign-In");
+assert.ok(appScreen.includes("WeightTrainingSettingsModal"), "FitHubApp must render WeightTrainingSettingsModal inside Train tab");
+assert.ok(appScreen.includes("Equipment, Schedule & Safety"), "Train tab must provide direct access to Equipment, Schedule & Safety");
+assert.ok(appScreen.includes("WeeklyCalendarStrip"), "FitHubApp Today tab must render WeeklyCalendarStrip (S1-02)");
+assert.ok(appScreen.includes("ActiveWorkoutModal"), "FitHubApp must render 3-phase ActiveWorkoutModal (S1-02)");
+assert.ok(appScreen.includes("/api/v1/diet/eating-out"), "FitHubApp Diet tab must query Eating Out swaps (S2-03)");
+assert.ok(appScreen.includes("/api/v1/account/export"), "FitHubApp Profile must support DPDP JSON export (S2-04)");
+assert.ok(appScreen.includes("translateText"), "FitHubApp must wire EN/HI translations (S2-04)");
+assert.ok(appScreen.includes("AthleteScoreCard"), "FitHubApp Profile must render AthleteScoreCard (S3-01)");
+
+const fasCard = fs.readFileSync(path.join(root, "src", "components", "AthleteScoreCard.tsx"), "utf8");
+assert.ok(fasCard.includes("FitHub Athlete Score"), "AthleteScoreCard must render FitHub Athlete Score heading");
+assert.ok(fasCard.includes("Weekly Training Digest"), "AthleteScoreCard must render Weekly Training Digest");
+
+const calStrip = fs.readFileSync(path.join(root, "src", "components", "WeeklyCalendarStrip.tsx"), "utf8");
+assert.ok(calStrip.includes("PERFECT WEEK"), "WeeklyCalendarStrip must surface Perfect Week indicator");
+
+const activeModal = fs.readFileSync(path.join(root, "src", "components", "ActiveWorkoutModal.tsx"), "utf8");
+assert.ok(activeModal.includes("DYNAMIC WARMUP"), "ActiveWorkoutModal must render Dynamic Warmup phase");
+assert.ok(activeModal.includes("ACTIVE COOLDOWN"), "ActiveWorkoutModal must render Active Cooldown phase");
+assert.ok(activeModal.includes("Too Heavy? Lighten"), "ActiveWorkoutModal must allow intra-set safe load reduction");
+
+const wtModal = fs.readFileSync(path.join(root, "src", "components", "WeightTrainingSettingsModal.tsx"), "utf8");
+assert.ok(wtModal.includes("Weight Training Settings"), "WeightTrainingSettingsModal must have Weight Training Settings title");
+assert.ok(wtModal.includes("Equipment, Schedule & Safety"), "WeightTrainingSettingsModal must show Equipment, Schedule & Safety subsection");
+assert.ok(wtModal.includes("Save Settings"), "WeightTrainingSettingsModal must provide Save Settings button");
+
+const onboarding = fs.readFileSync(path.join(root, "src", "screens", "OnboardingFlow.tsx"), "utf8");
+assert.ok(onboarding.includes("const totalSteps = 11;"), "OnboardingFlow must now use 11 steps (Slide 11 relocated)");
+assert.ok(!onboarding.includes("Equipment, Schedule & Safety"), "Old Slide 11 must be removed from general onboarding");
+assert.ok(!onboarding.includes("step === 12"), "No step === 12 must remain in onboarding");
+assert.ok(onboarding.includes("step === 11") && onboarding.includes("Your training style & nutrition"), "Former Slide 12 must become Slide 11");
+assert.ok(onboarding.includes("What is your body type?"), "Body type onboarding step must exist");
+assert.ok(onboarding.includes("What is your date of birth?"), "DOB onboarding step must exist");
+assert.ok(onboarding.includes("SearchableSelectModal"), "OnboardingFlow must use SearchableSelectModal for Region & Diet");
+assert.ok(onboarding.includes("TrainingCategoryCard"), "OnboardingFlow must render TrainingCategoryCard");
+assert.ok(onboarding.includes("SocialAuthButtons"), "OnboardingFlow must render SocialAuthButtons on Account Creation");
+assert.ok(!onboarding.includes("Google Sign-In · Coming Soon"), "Static Coming Soon Google button must be replaced");
+assert.ok(onboarding.includes("mlTrainingConsent"), "OnboardingFlow must include explicit opt-in ML consent toggle");
+assert.ok(!onboarding.includes("\u{1F512}"), "OnboardingFlow must not render padlock emojis");
 
 console.log("FitHub iOS/Android & SQL config checks passed!");
