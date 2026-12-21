@@ -28,6 +28,10 @@ import {
   toggleTrainingCategorySelection,
 } from "../src/data/trainingCategories.ts";
 import {
+  deduplicateSessionGuidance,
+  findPersonalRecordLabel,
+} from "../src/utils/exerciseGuidance.ts";
+import {
   MOVEMENT_RESTRICTION_OPTIONS,
   SESSION_DURATION_OPTIONS,
   TRAINING_DAYS_OPTIONS,
@@ -186,6 +190,36 @@ assert.equal(translateText("hi", "weekly_digest_title"), "साप्ताह�
 assert.deepEqual(
   HOUSEHOLD_PORTION_PRESETS.map((p) => p.multiplier),
   [0.5, 1.0, 1.5, 2.0]
+);
+
+// 7. Training UI Guidance Deduplication & Personal Record Lookup
+const sampleGuidance = deduplicateSessionGuidance([
+  {
+    exercise_id: "ex-1",
+    name: "Barbell Bench Press",
+    how_to_perform: ["Set feet flat", "Controlled 2s eccentric and brace core."],
+    common_mistakes: [{ mistake: "Flaring elbows", fix: "Tuck 45 degrees" }],
+  },
+  {
+    exercise_id: "ex-2",
+    name: "Incline Dumbbell Press",
+    how_to_perform: ["Sit at 30 deg", "Controlled 2s eccentric and brace core."],
+    common_mistakes: [{ mistake: "Arching neck", fix: "Keep head on bench" }],
+  },
+]);
+assert.equal(sampleGuidance.sharedCues.length, 1);
+assert.equal(sampleGuidance.perExerciseCue["ex-1"], undefined);
+assert.equal(sampleGuidance.perExerciseCue["ex-2"], undefined);
+assert.ok(sampleGuidance.perExerciseCorrection["ex-1"]?.includes("Flaring elbows"));
+assert.equal(
+  findPersonalRecordLabel("Barbell Bench Press", [
+    { exercise_name: "Barbell Bench Press", best_weight_kg: 80, best_reps: 6 },
+  ], "kg"),
+  "PR 80 kg × 6"
+);
+assert.equal(
+  findPersonalRecordLabel("Lat Pulldown", [{ exercise_name: "Barbell Bench Press", best_weight_kg: 80, best_reps: 6 }], "kg"),
+  null
 );
 
 console.log("FitHub country, diet, Weight-Training-only, settings & Stage 1-2 checks passed!");

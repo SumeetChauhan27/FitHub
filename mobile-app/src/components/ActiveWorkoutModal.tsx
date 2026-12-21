@@ -401,13 +401,17 @@ export function ActiveWorkoutModal({
 
                 {showFormGuide && (
                   <View style={styles.formGuideBox}>
-                    <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 12 }}>How to Perform</Text>
-                    {(currentEx.how_to_perform || currentEx.form_cues || []).map((line: string, i: number) => (
+                    <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 12 }}>How to Perform</Text>
+                    {Array.from(
+                      new Set<string>(
+                        (currentEx.how_to_perform || currentEx.form_cues || []).map((line: string) => line.trim()).filter(Boolean)
+                      )
+                    ).map((line, i) => (
                       <Text key={i} style={styles.muted}>• {line}</Text>
                     ))}
-                    {(currentEx.common_mistakes || []).map((m: any, i: number) => (
-                      <Text key={i} style={{ color: COLORS.rose, fontSize: 11 }}>
-                        Avoid: {m.mistake} → {m.fix}
+                    {(currentEx.common_mistakes || []).slice(0, 2).map((m: any, i: number) => (
+                      <Text key={i} style={{ color: COLORS.amber, fontSize: 11 }}>
+                        Form check: {m.mistake} → {m.fix}
                       </Text>
                     ))}
                   </View>
@@ -566,9 +570,9 @@ export function ActiveWorkoutModal({
 
               <TouchableOpacity
                 onPress={() => setPainFlagged((v) => !v)}
-                style={[styles.chip, { alignSelf: "flex-start" }, painFlagged && { borderColor: COLORS.rose, backgroundColor: "rgba(244,63,94,0.16)" }]}
+                style={[styles.chip, { alignSelf: "flex-start" }, painFlagged && { borderColor: COLORS.amber, backgroundColor: COLORS.amberSoft }]}
               >
-                <Text style={{ color: painFlagged ? COLORS.rose : COLORS.text, fontWeight: "700", fontSize: 12 }}>
+                <Text style={{ color: painFlagged ? COLORS.amber : COLORS.text, fontWeight: "700", fontSize: 12 }}>
                   {painFlagged ? "✓ Joint discomfort flagged (will swap)" : "Flag exercise pain / discomfort"}
                 </Text>
               </TouchableOpacity>

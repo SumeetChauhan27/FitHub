@@ -8,7 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/mobile_config.test.mjs && node tests/units.test.mjs && node tests/notifications.test.mjs && node tests/catalog_selection.test.mjs"
+    "test": "node tests/mobile_config.test.mjs && node tests/units.test.mjs && node tests/notifications.test.mjs && node tests/catalog_selection.test.mjs && node tests/session_lifecycle.test.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",

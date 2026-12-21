@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
   ScrollView,
@@ -26,7 +26,7 @@ import { MuscleRecoverySvg } from "../components/MuscleRecoverySvg";
 import { CalorieMacroRingSvg } from "../components/CalorieMacroRingSvg";
 import { SearchableSelectModal, SelectOptionItem } from "../components/SearchableSelectModal";
 import { SocialAuthButtons, OAuthClientPayload } from "../components/SocialAuthButtons";
-import { TrainingCategoryCard } from "../components/TrainingCategoryCard";
+import { TrainingTab } from "../components/TrainingTab";
 import {
   WeightTrainingSettingsModal,
   WeightTrainingSettingsValues,
@@ -38,7 +38,6 @@ import { OnboardingFlow } from "./OnboardingFlow";
 import {
   DEFAULT_SESSION_DURATION_MIN,
   DEFAULT_WEIGHT_EQUIPMENT,
-  formatWeightEquipmentSummary,
 } from "../data/weightTrainingSettings";
 import { COUNTRIES, formatCountryDisplay } from "../data/countries";
 import {
@@ -50,13 +49,17 @@ import {
   isCustomDietValue,
 } from "../data/diets";
 import {
-  TRAINING_CATEGORIES,
   derivePrimaryTrainingJourney,
   formatSelectedTrainingCount,
   mapLegacyJourneyToTrainingTypes,
   sanitizeTrainingCategorySelection,
   toggleTrainingCategorySelection,
 } from "../data/trainingCategories";
+import { PersonalRecordItem } from "../utils/exerciseGuidance";
+import {
+  executeSessionBootstrap,
+  shouldGenerateWorkoutPreview,
+} from "../utils/sessionLifecycle";
 import {
   DietTypeCode,
   EmailSignupPayload,
@@ -203,6 +206,7 @@ export const FitHubApp: React.FC = () => {
   // Personalized Weight Training Weekly Plan, Feedback & ML Readiness State
   const [activeWeightPlan, setActiveWeightPlan] = useState<any>(null);
   const [selectedPlanDayIdx, setSelectedPlanDayIdx] = useState<number>(1);
+  const [personalRecords, setPersonalRecords] = useState<PersonalRecordItem[]>([]);
   const [mlReadiness, setMlReadiness] = useState<any>(null);
   const [personalizationConsent, setPersonalizationConsent] = useState<boolean>(true);
   const [mlTrainingConsent, setMlTrainingConsent] = useState<boolean>(false);
@@ -434,17 +438,29 @@ export const FitHubApp: React.FC = () => {
     }
   }
 
-  async function refreshAll(secOverride?: TrainSec, adaptOverride?: AdaptMode) {
+  async function refreshAll(
+    secOverride?: TrainSec,
+    adaptOverride?: AdaptMode,
+    options?: { refreshWorkoutPlan?: boolean }
+  ) {
     const activeSec = secOverride || trainSec;
     const activeAdapt = adaptOverride || adaptMode;
-    const [d, dp, c, p, gs, tm, bdg, c90, ntf, wp, mlr, eout, fds] = await Promise.all([
+    const needsWorkoutGenerate = shouldGenerateWorkoutPreview({
+      hasExistingPlan: plan !== null,
+      hasExplicitOverride: Boolean(secOverride || adaptOverride),
+      forceRefresh: Boolean(options?.refreshWorkoutPlan),
+    });
+
+    const [d, dp, c, p, gs, tm, bdg, c90, ntf, wp, mlr, eout, fds, wh] = await Promise.all([
       apiRequest("/api/v1/dashboard"),
       apiRequest("/api/v1/diet/plan"),
       apiRequest("/api/v1/coach/history"),
-      apiRequest("/api/v1/workouts/generate", {
-        method: "POST",
-        body: JSON.stringify({ section: activeSec === "heavy_weight" ? "heavy_weight" : "heavy_weight", mood_or_adapt: activeAdapt }),
-      }),
+      needsWorkoutGenerate
+        ? apiRequest("/api/v1/workouts/generate", {
+            method: "POST",
+            body: JSON.stringify({ section: activeSec === "heavy_weight" ? "heavy_weight" : "heavy_weight", mood_or_adapt: activeAdapt }),
+          })
+        : Promise.resolve(plan),
       apiRequest("/api/v1/gym/member/status").catch(() => ({ has_gym_access: false, sponsorship: null })),
       apiRequest("/api/v1/meals/today").catch(() => ({ meals: [] })),
       apiRequest("/api/v1/badges").catch(() => null),
@@ -454,6 +470,7 @@ export const FitHubApp: React.FC = () => {
       apiRequest("/api/v1/ml/readiness").catch(() => null),
       apiRequest("/api/v1/diet/eating-out").catch(() => null),
       apiRequest("/api/v1/foods").catch(() => ({ foods: [] })),
+      apiRequest("/api/v1/workouts/history").catch(() => ({ personal_records: [] })),
     ]);
     setDash(d);
     setDietPlan(dp);
@@ -464,6 +481,7 @@ export const FitHubApp: React.FC = () => {
     setNotifData(ntf);
     setEatingOutData(eout);
     if (Array.isArray(fds?.foods)) setFoodResults(fds.foods.slice(0, 10));
+    setPersonalRecords(Array.isArray(wh?.personal_records) ? wh.personal_records : []);
     const resolvedPlan = wp || d?.active_weight_plan || null;
     setActiveWeightPlan(resolvedPlan);
     if (resolvedPlan?.sessions?.length) {
@@ -497,36 +515,32 @@ export const FitHubApp: React.FC = () => {
     hydrateEditableProfile(d);
     setMessages(c.messages || []);
     setCoachQuota(c.quota || d.ai_quota || null);
-    setPlan(p);
+    if (p) setPlan(p);
     return d;
   }
 
+  const bootstrapInFlightRef = useRef(false);
+  const isAuthenticatedRef = useRef(false);
+  isAuthenticatedRef.current = authState === "authenticated";
+
   async function bootstrap() {
-    setAuthState("loading");
-    setLoadError("");
-    await loadServerCapabilities();
-    const tok = await getStoredToken();
-    if (!tok) {
-      setDash(null);
-      setAuthState("unauthenticated");
-      await loadDevDemoProfilesIfEnabled();
-      return;
-    }
+    if (bootstrapInFlightRef.current) return;
+    bootstrapInFlightRef.current = true;
     try {
-      const d = await refreshAll();
-      setAuthState(d?.profile?.onboarding_completed ? "authenticated" : "onboarding");
-    } catch (e: any) {
-      if (e instanceof ApiError && e.status === 401) {
-        await setStoredToken("");
-        setDash(null);
-        setAuthError("Session expired. Please sign in again.");
-        setUnauthView("login");
-        setAuthState("unauthenticated");
-        await loadDevDemoProfilesIfEnabled();
-      } else {
-        setLoadError(e?.message || "Could not connect to FitHub server.");
-        setAuthState("authenticated");
-      }
+      await executeSessionBootstrap({
+        getToken: getStoredToken,
+        clearToken: () => setStoredToken(""),
+        loadServerCapabilities,
+        refreshAll: () => refreshAll(undefined, undefined, { refreshWorkoutPlan: true }),
+        loadDemoProfiles: loadDevDemoProfilesIfEnabled,
+        onStateChange: setAuthState,
+        onUnauthViewChange: setUnauthView,
+        onClearDashboard: () => setDash(null),
+        onAuthError: setAuthError,
+        onLoadError: setLoadError,
+      });
+    } finally {
+      bootstrapInFlightRef.current = false;
     }
   }
 
@@ -540,12 +554,14 @@ export const FitHubApp: React.FC = () => {
 
   useEffect(() => {
     bootstrap();
-    const unsub = subscribeNotificationDeepLinks(
-      () => authState === "authenticated",
+  }, []);
+
+  useEffect(() => {
+    return subscribeNotificationDeepLinks(
+      () => isAuthenticatedRef.current,
       (nextTab) => setTab(nextTab)
     );
-    return unsub;
-  }, [authState === "authenticated"]);
+  }, []);
 
   async function handleLogin() {
     setAuthError("");
@@ -1136,7 +1152,7 @@ export const FitHubApp: React.FC = () => {
           movement_restrictions: values.movement_restrictions,
         }),
       });
-      await refreshAll();
+      await refreshAll(undefined, undefined, { refreshWorkoutPlan: true });
       setWeightSettingsOpen(false);
       setNotice("Weight Training settings saved and applied to your plan.");
     } finally {
@@ -1611,234 +1627,32 @@ export const FitHubApp: React.FC = () => {
 
         {/* TRAIN TAB */}
         {tab === "train" && (
-          <View style={{ gap: 12 }}>
-            {/* Training Categories Showcase + Relocated Weight Training Settings */}
-            <View style={[styles.card, { gap: 10 }]}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.title}>Weight Training Active</Text>
-                  <Text style={styles.muted}>Other modalities remain visible below as Coming soon.</Text>
-                </View>
-                <View style={{ flexDirection: "row", gap: 6 }}>
-                  <TouchableOpacity
-                    style={[styles.chip, { borderColor: COLORS.primary }]}
-                    onPress={() => setWeightSettingsOpen(true)}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open Weight Training Settings"
-                  >
-                    <Text style={{ color: COLORS.primary, fontWeight: "800", fontSize: 11 }}>
-                      ⚙ Settings
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.chip} onPress={() => setTrainingPickerOpen((v) => !v)}>
-                    <Text style={{ color: COLORS.primary, fontWeight: "800", fontSize: 11 }}>
-                      {trainingPickerOpen ? "Hide" : "All 6"}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <TouchableOpacity
-                onPress={() => setWeightSettingsOpen(true)}
-                style={styles.baselineBanner}
-                accessibilityRole="button"
-                accessibilityLabel="Edit Equipment, Schedule and Safety settings"
-              >
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                  <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 12 }}>
-                    Equipment, Schedule & Safety
-                  </Text>
-                  <Text style={{ color: COLORS.primary, fontWeight: "800", fontSize: 11 }}>Edit ›</Text>
-                </View>
-                <Text style={styles.muted} numberOfLines={2}>
-                  {daysPerWeek} days/wk · {preferredDurationMin} min · {formatWeightEquipmentSummary(availableEquipment)}
-                  {movementRestrictions.length > 0 ? ` · Protect: ${movementRestrictions.join(", ").replace(/_/g, " ")}` : ""}
-                </Text>
-              </TouchableOpacity>
-
-              {trainingPickerOpen && (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, justifyContent: "space-between" }}>
-                  {TRAINING_CATEGORIES.map((cat) => (
-                    <TrainingCategoryCard
-                      key={cat.id}
-                      category={cat}
-                      selected={selectedTrainingTypes.includes(cat.id)}
-                      cardWidth={windowWidth >= 960 ? "31.8%" : windowWidth >= 600 ? "48.2%" : "100%"}
-                      onToggle={(id) =>
-                        setSelectedTrainingTypes((prev) => toggleTrainingCategorySelection(prev, id))
-                      }
-                    />
-                  ))}
-                </View>
-              )}
-            </View>
-
-            {/* Coherent Weekly Persisted Weight Training Plan */}
-            {activeWeightPlan && (() => {
-              const sessions = activeWeightPlan.sessions || [];
-              const curSess = sessions.find((s: any) => s.day_index === selectedPlanDayIdx) || sessions[0];
-              const latestAdapt = (activeWeightPlan.adaptations || [])[0];
-              return (
-                <View style={[styles.card, { gap: 10 }]}>
-                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.title}>
-                        My Weekly Plan (v{activeWeightPlan.version} · {String(activeWeightPlan.split_type).replace(/_/g, " ").toUpperCase()})
-                      </Text>
-                      <Text style={styles.muted}>
-                        {activeWeightPlan.days_per_week} days/wk · {activeWeightPlan.session_duration_min} min · Engine {activeWeightPlan.engine_version}
-                      </Text>
-                    </View>
-                    {activeWeightPlan.can_restore_previous && (
-                      <TouchableOpacity style={styles.chip} onPress={handleRestorePreviousPlan} disabled={busyAction}>
-                        <Text style={{ color: COLORS.amber, fontWeight: "800", fontSize: 11 }}>Restore Prior</Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  <Text style={styles.muted}>{activeWeightPlan.rationale_summary}</Text>
-                  {!!latestAdapt && (
-                    <View style={styles.baselineBanner}>
-                      <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 11 }}>
-                        Latest Plan Event ({latestAdapt.trigger_type.replace(/_/g, " ")})
-                      </Text>
-                      <Text style={styles.muted}>{latestAdapt.reason}</Text>
-                    </View>
-                  )}
-
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                    {sessions.map((s: any) => {
-                      const active = s.day_index === curSess?.day_index;
-                      return (
-                        <TouchableOpacity
-                          key={s.id}
-                          onPress={() => setSelectedPlanDayIdx(s.day_index)}
-                          style={[
-                            styles.chip,
-                            active && styles.chipActive,
-                            s.is_rest_day && !active && { borderColor: "#334155", opacity: 0.75 },
-                          ]}
-                        >
-                          <Text style={{ color: active ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 11 }}>
-                            {s.day_label} · {s.is_rest_day ? "REST" : s.status.toUpperCase()}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-
-                  {curSess && (
-                    <View style={{ gap: 8 }}>
-                      <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 15 }}>{curSess.focus_title}</Text>
-                      {curSess.is_rest_day ? (
-                        <Text style={styles.muted}>
-                          Intentional recovery day scheduled by your split. Light walking or gentle posture breaks are fine; avoid stacking workouts onto rest days.
-                        </Text>
-                      ) : (
-                        <>
-                          <Text style={styles.muted}>Warm-up: {activeWeightPlan.warmup_guidance}</Text>
-                          {(curSess.prescribed_exercises || []).map((ex: any) => (
-                            <View key={ex.exercise_id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: COLORS.border, gap: 3 }}>
-                              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                                <Text style={{ color: COLORS.text, fontWeight: "700", flex: 1, paddingRight: 8 }}>{ex.name}</Text>
-                                <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 12 }}>
-                                  {ex.sets} × {ex.rep_range || ex.reps} · {ex.rest_seconds}s rest
-                                </Text>
-                              </View>
-                              <Text style={styles.muted}>{ex.load_guidance}</Text>
-                              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 2 }}>
-                                <Text style={styles.muted}>Equipment: {ex.equipment} · Prime: {ex.primary_muscle}</Text>
-                                {curSess.status === "pending" && (
-                                  <TouchableOpacity onPress={() => handleSwapPlanExercise(curSess.id, ex.exercise_id)}>
-                                    <Text style={{ color: COLORS.primary, fontWeight: "700", fontSize: 11 }}>Swap / Dislike</Text>
-                                  </TouchableOpacity>
-                                )}
-                              </View>
-                            </View>
-                          ))}
-                          <Text style={styles.muted}>Cool-down: {activeWeightPlan.cooldown_guidance}</Text>
-                          {curSess.status === "pending" && (
-                            <View style={{ gap: 8, marginTop: 6 }}>
-                              <TouchableOpacity
-                                style={[styles.primaryBtn, { paddingVertical: 12 }]}
-                                onPress={() => openGuidedWorkout(curSess)}
-                                disabled={busyAction}
-                              >
-                                <Text style={styles.primaryBtnText}>▶ Start 3-Phase Guided Workout</Text>
-                              </TouchableOpacity>
-                              <View style={{ flexDirection: "row", gap: 8 }}>
-                                <TouchableOpacity
-                                  style={[styles.btn, { flex: 1, alignItems: "center" }]}
-                                  onPress={() => setFeedbackModalVisible(true)}
-                                  disabled={busyAction}
-                                >
-                                  <Text style={{ color: "#032219", fontWeight: "800" }}>Quick Log & Rate</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                  style={[styles.outlineBtn, { paddingHorizontal: 14 }]}
-                                  onPress={() => handleSkipPlanSession(curSess.id)}
-                                  disabled={busyAction}
-                                >
-                                  <Text style={{ color: COLORS.muted, fontWeight: "700", fontSize: 12 }}>Skip Day</Text>
-                                </TouchableOpacity>
-                              </View>
-                            </View>
-                          )}
-                        </>
-                      )}
-                    </View>
-                  )}
-                </View>
-              );
-            })()}
-
-            <Text style={styles.muted}>Quick Single-Session Adaptation (Weight Training)</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {([
-                ["standard", "Standard"],
-                ["express_15m", "15m Express"],
-                ["no_equipment", "Light / Bands"],
-                ["low_energy", "Gentle Pace"],
-              ] as [AdaptMode, string][]).map(([id, label]) => (
-                <TouchableOpacity
-                  key={id}
-                  onPress={() => switchTraining("heavy_weight", id)}
-                  style={[styles.chip, adaptMode === id && { backgroundColor: COLORS.primary, borderColor: COLORS.primary }]}
-                >
-                  <Text style={{ color: adaptMode === id ? "#FFF" : COLORS.muted, fontWeight: "700", fontSize: 11 }}>{label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={styles.card}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={styles.title}>{plan ? plan.title : "Weight Training Session"}</Text>
-                {plan && <Text style={{ color: COLORS.emerald, fontWeight: "700", fontSize: 12 }}>{plan.duration_min} min · ~{plan.estimated_calories} kcal</Text>}
-              </View>
-              {(plan?.exercises || []).map((ex: any) => (
-                <View key={ex.exercise_id} style={{ paddingVertical: 12, borderBottomWidth: 1, borderColor: COLORS.border }}>
-                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                    <Text style={{ color: COLORS.text, fontWeight: "700", flex: 1, paddingRight: 8 }}>{ex.name}</Text>
-                    <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 12 }}>{ex.sets} × {ex.reps}</Text>
-                  </View>
-                  <Text style={styles.muted}>Load: {ex.recommended_for_user || "Calibrated by level"} · Prime: {ex.primary_muscle}</Text>
-                  <Text style={[styles.muted, { marginTop: 3 }]}>How: {(ex.how_to_perform || [])[1] || (ex.form_cues || [])[0] || ""}</Text>
-                  {!!(ex.common_mistakes || [])[0] && (
-                    <Text style={{ color: COLORS.rose, fontSize: 11, marginTop: 3 }}>
-                      Fix: {ex.common_mistakes[0].mistake} → {ex.common_mistakes[0].fix}
-                    </Text>
-                  )}
-                </View>
-              ))}
-              <TouchableOpacity
-                style={[styles.btn, { marginTop: 14, alignItems: "center", opacity: busyAction ? 0.6 : 1 }]}
-                disabled={busyAction}
-                onPress={() => setFeedbackModalVisible(true)}
-              >
-                <Text style={{ color: "#032219", fontWeight: "800" }}>✓ Log Workout & Feedback</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <TrainingTab
+            windowWidth={windowWidth}
+            busyAction={busyAction}
+            daysPerWeek={daysPerWeek}
+            preferredDurationMin={preferredDurationMin}
+            availableEquipment={availableEquipment}
+            movementRestrictions={movementRestrictions}
+            selectedTrainingTypes={selectedTrainingTypes}
+            activeWeightPlan={activeWeightPlan}
+            selectedPlanDayIdx={selectedPlanDayIdx}
+            plan={plan}
+            adaptMode={adaptMode}
+            weightUnit={weightUnit}
+            personalRecords={personalRecords}
+            onToggleTrainingType={(id) =>
+              setSelectedTrainingTypes((prev) => toggleTrainingCategorySelection(prev, id))
+            }
+            onOpenSettings={() => setWeightSettingsOpen(true)}
+            onSelectPlanDay={(dayIdx) => setSelectedPlanDayIdx(dayIdx)}
+            onRestorePreviousPlan={handleRestorePreviousPlan}
+            onSwapPlanExercise={handleSwapPlanExercise}
+            onStartGuidedWorkout={(sess) => openGuidedWorkout(sess)}
+            onSkipPlanSession={handleSkipPlanSession}
+            onSelectAdaptMode={(id) => switchTraining("heavy_weight", id)}
+            onOpenFeedbackModal={() => setFeedbackModalVisible(true)}
+          />
         )}
 
         {/* DIET TAB */}

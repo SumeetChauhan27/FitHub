@@ -32,7 +32,9 @@ assert.ok(appScreen.includes("90-Day Consistency Challenge"), "Profile must surf
 assert.ok(appScreen.includes("Badges & Achievements"), "Profile must surface 5-category badges card");
 assert.ok(appScreen.includes("Notifications & Quiet Hours"), "Profile must surface notification controls");
 assert.ok(appScreen.includes("SearchableSelectModal"), "FitHubApp must use SearchableSelectModal for Region & Diet");
-assert.ok(appScreen.includes("TrainingCategoryCard"), "FitHubApp must use TrainingCategoryCard for unified training selection");
+const trainTabScreen = fs.readFileSync(path.join(root, "src", "components", "TrainingTab.tsx"), "utf8");
+assert.ok(appScreen.includes("TrainingTab"), "FitHubApp must render TrainingTab");
+assert.ok(trainTabScreen.includes("TrainingCategoryCard"), "TrainingTab must use TrainingCategoryCard for unified training selection");
 assert.ok(appScreen.includes("/api/v1/plans/weight-training/active"), "FitHubApp must load persisted Weight Training weekly plan");
 assert.ok(appScreen.includes("/api/v1/ml/readiness"), "FitHubApp must surface ML readiness / privacy controls");
 assert.ok(!appScreen.includes("\u{1F512}"), "FitHubApp must not render padlock emojis");
@@ -59,7 +61,10 @@ assert.ok(appScreen.includes("paymentsEnabled"), "Mobile paywall must check serv
 
 assert.ok(appScreen.includes("SocialAuthButtons"), "FitHubApp must render SocialAuthButtons on Sign-In");
 assert.ok(appScreen.includes("WeightTrainingSettingsModal"), "FitHubApp must render WeightTrainingSettingsModal inside Train tab");
-assert.ok(appScreen.includes("Equipment, Schedule & Safety"), "Train tab must provide direct access to Equipment, Schedule & Safety");
+assert.ok(trainTabScreen.includes("Equipment, Schedule & Safety"), "TrainingTab must provide direct access to Equipment, Schedule & Safety");
+assert.ok(trainTabScreen.includes("Weight Training"), "TrainingTab must clearly identify Weight Training active state");
+assert.ok(trainTabScreen.includes("SESSION ADAPTATION"), "TrainingTab must render segmented session adaptation controls");
+assert.ok(trainTabScreen.includes("Log Workout & Feedback"), "TrainingTab must prominently include Log Workout & Feedback action");
 assert.ok(appScreen.includes("WeeklyCalendarStrip"), "FitHubApp Today tab must render WeeklyCalendarStrip (S1-02)");
 assert.ok(appScreen.includes("ActiveWorkoutModal"), "FitHubApp must render 3-phase ActiveWorkoutModal (S1-02)");
 assert.ok(appScreen.includes("/api/v1/diet/eating-out"), "FitHubApp Diet tab must query Eating Out swaps (S2-03)");
