@@ -50,6 +50,12 @@ assert.ok(apiService.includes("your_pc_ip"), "API host resolver must reject plac
 assert.ok(apiService.includes("expo-secure-store"), "Mobile auth token persistence must use expo-secure-store on native");
 assert.ok(apiService.includes("15000"), "API requests must enforce 15s timeout (S0-04)");
 assert.ok(apiService.includes("!IS_DEV"), "Release builds must reject localhost/empty EXPO_PUBLIC_API_URL (S0-04)");
+assert.ok(apiService.includes("isAllowedReleaseApiUrl"), "Release builds must enforce HTTPS and reject RFC1918 LAN IPs");
+assert.ok(apiService.includes("isPrivateOrLocalNetworkHost"), "API host guard must block private LAN ranges in release");
+
+assert.ok(!appScreen.includes("IRON-VIP01"), "Sample gym code IRON-VIP01 must not appear in mobile UI");
+assert.ok(!appScreen.includes("sandbox_sig"), "Sandbox payment signature must not appear in mobile UI");
+assert.ok(appScreen.includes("paymentsEnabled"), "Mobile paywall must check server payments_enabled flag");
 
 assert.ok(appScreen.includes("SocialAuthButtons"), "FitHubApp must render SocialAuthButtons on Sign-In");
 assert.ok(appScreen.includes("WeightTrainingSettingsModal"), "FitHubApp must render WeightTrainingSettingsModal inside Train tab");
@@ -91,5 +97,6 @@ assert.ok(onboarding.includes("SocialAuthButtons"), "OnboardingFlow must render 
 assert.ok(!onboarding.includes("Google Sign-In · Coming Soon"), "Static Coming Soon Google button must be replaced");
 assert.ok(onboarding.includes("mlTrainingConsent"), "OnboardingFlow must include explicit opt-in ML consent toggle");
 assert.ok(!onboarding.includes("\u{1F512}"), "OnboardingFlow must not render padlock emojis");
+assert.ok(onboarding.includes("inviteCode"), "OnboardingFlow signup must support private beta invitation code input");
 
 console.log("FitHub iOS/Android & SQL config checks passed!");

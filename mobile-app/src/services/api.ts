@@ -12,20 +12,45 @@ export function isInvalidOrLoopbackUrl(url: string): boolean {
   if (/your_pc_ip|your-pc-ip|<.*?>|example\.com/i.test(url)) return true;
   const hostMatch = url.match(/^https?:\/\/([^/:?#]+)/i);
   const host = (hostMatch?.[1] || "").toLowerCase();
-  if (!host || host === "127.0.0.1" || host === "localhost" || !/^[a-z0-9.-]+$/i.test(host)) {
+  if (!host || host === "127.0.0.1" || host === "localhost" || host === "0.0.0.0" || host === "::1" || !/^[a-z0-9.-]+$/i.test(host)) {
     return true;
   }
   return false;
 }
 
+export function isPrivateOrLocalNetworkHost(host: string): boolean {
+  const h = (host || "").trim().toLowerCase();
+  if (!h || h === "localhost" || h === "127.0.0.1" || h === "0.0.0.0" || h === "::1" || h.endsWith(".local")) {
+    return true;
+  }
+  if (/^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^127\./.test(h)) {
+    return true;
+  }
+  const match172 = h.match(/^172\.(\d{1,3})\./);
+  if (match172) {
+    const second = Number(match172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
+export function isAllowedReleaseApiUrl(url: string): boolean {
+  if (!url || !/^https:\/\/[^/:?#]+/i.test(url) || isInvalidOrLoopbackUrl(url)) {
+    return false;
+  }
+  const hostMatch = url.match(/^https:\/\/([^/:?#]+)/i);
+  const host = (hostMatch?.[1] || "").toLowerCase();
+  return !isPrivateOrLocalNetworkHost(host);
+}
+
 export function resolveApiConfig(): { apiBase: string; configError: string | null } {
   const configured = (process.env.EXPO_PUBLIC_API_URL || "").trim().replace(/\/+$/, "");
   if (!IS_DEV) {
-    if (!configured || isInvalidOrLoopbackUrl(configured)) {
+    if (!configured || !isAllowedReleaseApiUrl(configured)) {
       return {
         apiBase: "",
         configError:
-          "Production build requires EXPO_PUBLIC_API_URL set to your live FitHub server URL (localhost/127.0.0.1 is blocked).",
+          "Release build requires EXPO_PUBLIC_API_URL set to an HTTPS public FitHub API URL (http, localhost, and private LAN IPs are blocked).",
       };
     }
     return { apiBase: configured, configError: null };

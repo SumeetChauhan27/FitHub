@@ -187,6 +187,27 @@ class GymMemberPass(Base):
     max_uses: Mapped[int] = mapped_column(Integer, default=1)
     uses_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(24), default="active")  # active, exhausted, revoked
+    expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class BetaInvitation(Base):
+    """Hashed single-use expiring private-testing registration invitation."""
+
+    __tablename__ = "beta_invitations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uid("inv"))
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    code_hint: Mapped[str] = mapped_column(String(32), default="")
+    invited_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    note: Mapped[str] = mapped_column(String(160), default="")
+    max_uses: Mapped[int] = mapped_column(Integer, default=1)
+    uses_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(24), default="active")  # active, used, expired, revoked
+    created_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    used_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 

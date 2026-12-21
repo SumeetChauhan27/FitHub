@@ -106,6 +106,8 @@ export const FitHubApp: React.FC = () => {
   const [loginPassword, setLoginPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [inviteOnlyMode, setInviteOnlyMode] = useState(false);
+  const [paymentsEnabled, setPaymentsEnabled] = useState(false);
   const [devDemoProfiles, setDevDemoProfiles] = useState<any[]>([]);
   const [loadError, setLoadError] = useState("");
 
@@ -248,6 +250,16 @@ export const FitHubApp: React.FC = () => {
       })),
     []
   );
+
+  async function loadServerCapabilities() {
+    try {
+      const h = await apiRequest("/api/v1/health");
+      setInviteOnlyMode(Boolean(h?.private_invite_only));
+      setPaymentsEnabled(Boolean(h?.payments_enabled));
+    } catch {
+      // Non-fatal: backend still enforces invite-only & payment rules authoritatively
+    }
+  }
 
   async function loadDevDemoProfilesIfEnabled() {
     if (typeof __DEV__ === "undefined" || !__DEV__) {
@@ -492,6 +504,7 @@ export const FitHubApp: React.FC = () => {
   async function bootstrap() {
     setAuthState("loading");
     setLoadError("");
+    await loadServerCapabilities();
     const tok = await getStoredToken();
     if (!tok) {
       setDash(null);
@@ -562,7 +575,7 @@ export const FitHubApp: React.FC = () => {
     }
   }
 
-  async function handleOAuthAuth(oauthPayload: OAuthClientPayload, draft?: OnboardingDraft) {
+  async function handleOAuthAuth(oauthPayload: OAuthClientPayload, draft?: OnboardingDraft, inviteCode?: string) {
     setAuthError("");
     try {
       setAuthBusy(true);
@@ -599,6 +612,7 @@ export const FitHubApp: React.FC = () => {
         method: "POST",
         body: JSON.stringify({
           ...oauthPayload,
+          invite_code: inviteCode || undefined,
           profile: profileBody,
         }),
       });
@@ -625,6 +639,7 @@ export const FitHubApp: React.FC = () => {
           email: payload.email,
           password: payload.password,
           full_name: payload.full_name,
+          invite_code: payload.invite_code || undefined,
           country_code: payload.draft.country_code,
           gender: payload.draft.gender,
           body_type: payload.draft.body_type,
@@ -1277,36 +1292,15 @@ export const FitHubApp: React.FC = () => {
       }
       return;
     }
+    if (!paymentsEnabled) {
+      setPayError("Paid upgrades are disabled during private testing. Use the Free plan or redeem an authorized Gym Member Pass below.");
+      return;
+    }
     if (!autoDebitConsent) {
       setPayError("Confirm auto-debit authorization to continue.");
       return;
     }
-    try {
-      setPaying(true);
-      const order = await apiRequest("/api/v1/payments/checkout/create-order", {
-        method: "POST",
-        body: JSON.stringify({ plan_id: selectedPlanId, payment_method: payMethod }),
-      });
-      const verified = await apiRequest("/api/v1/payments/checkout/verify", {
-        method: "POST",
-        body: JSON.stringify({
-          plan_id: selectedPlanId,
-          order_id: order.order_id,
-          payment_id: `pay_mob_${Date.now()}`,
-          signature: "sandbox_sig",
-          payment_method: payMethod,
-          payer_handle: payerHandle.trim() || "user@upi",
-          auto_debit_consent: true,
-        }),
-      });
-      await refreshAll();
-      setNotice(`Pro active · ₹${verified.amount_debited_inr} auto-debit (${verified.gateway_mode})`);
-      setPaywallVisible(false);
-    } catch (e: any) {
-      setPayError(e.message || "Auto-debit checkout failed");
-    } finally {
-      setPaying(false);
-    }
+    setPayError("Live payment gateway handoff is required before Pro activation.");
   }
 
   async function redeemGymCode(closeModalAfter = false) {
@@ -1364,6 +1358,7 @@ export const FitHubApp: React.FC = () => {
       return (
         <OnboardingFlow
           mode="new_user"
+          inviteRequired={inviteOnlyMode}
           busy={authBusy}
           errorText={authError}
           onBackToLogin={() => {
@@ -2484,7 +2479,7 @@ export const FitHubApp: React.FC = () => {
                     value={gymCodeInput}
                     onChangeText={setGymCodeInput}
                     autoCapitalize="characters"
-                    placeholder="Gym Code (e.g. IRON-VIP01)"
+                    placeholder="Enter Gym Member Pass Code"
                     placeholderTextColor={COLORS.muted}
                     style={styles.input}
                   />
@@ -3027,9 +3022,32 @@ export const FitHubApp: React.FC = () => {
               </View>
             )}
 
-            <TouchableOpacity style={[styles.primaryBtn, { marginTop: 14, opacity: paying ? 0.6 : 1 }]} disabled={paying} onPress={completeAutoDebitCheckout}>
+            {selectedPlanId !== "plan-free" && !paymentsEnabled && (
+              <View style={{ marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }}>
+                <Text style={{ color: COLORS.amber, fontWeight: "700", fontSize: 12 }}>
+                  Private Testing Mode: Paid checkout is disabled. Use Keep Free Plan or claim a Gym Member Pass below.
+                </Text>
+              </View>
+            )}
+
+            <TouchableOpacity
+              style={[
+                styles.primaryBtn,
+                { marginTop: 14, opacity: paying || (selectedPlanId !== "plan-free" && !paymentsEnabled) ? 0.55 : 1 },
+              ]}
+              disabled={paying || (selectedPlanId !== "plan-free" && !paymentsEnabled)}
+              onPress={completeAutoDebitCheckout}
+            >
               <Text style={styles.primaryBtnText}>
-                {paying ? "Processing Mandate..." : selectedPlanId === "plan-pro-monthly" ? "Start Auto-Debit ₹99/month" : selectedPlanId === "plan-pro-annual" ? "Start Auto-Debit ₹1,099/year" : "Keep Free Plan"}
+                {selectedPlanId === "plan-free"
+                  ? "Keep Free Plan"
+                  : !paymentsEnabled
+                  ? "Payments Disabled in Private Beta"
+                  : paying
+                  ? "Processing Mandate..."
+                  : selectedPlanId === "plan-pro-monthly"
+                  ? "Start Auto-Debit ₹99/month"
+                  : "Start Auto-Debit ₹1,099/year"}
               </Text>
             </TouchableOpacity>
 
@@ -3040,7 +3058,7 @@ export const FitHubApp: React.FC = () => {
                   value={gymCodeInput}
                   onChangeText={setGymCodeInput}
                   autoCapitalize="characters"
-                  placeholder="Enter Gym Code (e.g. IRON-VIP01)"
+                  placeholder="Enter Gym Member Pass Code"
                   placeholderTextColor={COLORS.muted}
                   style={styles.input}
                 />

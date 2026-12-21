@@ -37,5 +37,6 @@ export interface EmailSignupPayload {
   full_name: string;
   email: string;
   password: string;
+  invite_code?: string;
   draft: OnboardingDraft;
 }

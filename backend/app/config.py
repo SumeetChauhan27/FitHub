@@ -53,6 +53,15 @@ class Settings(BaseModel):
     allow_demo_profiles: bool = Field(
         default_factory=lambda: os.getenv("FITHUB_ALLOW_DEMO_PROFILES", "false").strip().lower() == "true"
     )
+    private_invite_only: bool = Field(
+        default_factory=lambda: os.getenv("FITHUB_PRIVATE_INVITE_ONLY", "false").strip().lower() == "true"
+    )
+    payments_enabled: bool = Field(
+        default_factory=lambda: os.getenv("FITHUB_PAYMENTS_ENABLED", "false").strip().lower() == "true"
+    )
+    require_https: bool = Field(
+        default_factory=lambda: os.getenv("FITHUB_REQUIRE_HTTPS", "false").strip().lower() == "true"
+    )
     # Merchant Payment Gateway (Razorpay Subscriptions / UPI AutoPay)
     razorpay_key_id: str = Field(default_factory=lambda: os.getenv("RAZORPAY_KEY_ID", ""))
     razorpay_key_secret: str = Field(default_factory=lambda: os.getenv("RAZORPAY_KEY_SECRET", ""))
@@ -89,6 +98,8 @@ class Settings(BaseModel):
         if self.app_env in ("staging", "production"):
             if self.allow_demo_profiles:
                 raise ValueError("FITHUB_ALLOW_DEMO_PROFILES cannot be enabled in staging or production")
+            if "change-me-strong-password" in self.database_url or "replace-with-" in self.database_url:
+                raise ValueError("FITHUB_DATABASE_URL must not contain default/placeholder credentials in staging or production")
             secret = self.jwt_secret.strip()
             if (
                 not secret

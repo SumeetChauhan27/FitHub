@@ -37,6 +37,7 @@ class RegisterRequest(BaseModel):
     reminders_enabled: bool = False
     onboarding_completed: bool = False
     gym_code: Optional[str] = Field(default=None, max_length=48)
+    invite_code: Optional[str] = Field(default=None, max_length=64)
 
 
 class LoginRequest(BaseModel):
@@ -266,6 +267,7 @@ class GymDealCreateRequest(BaseModel):
     custom_terms: str = Field(default="", max_length=1500)
     auto_debit_enabled: bool = True
     status: str = Field(default="active")  # draft, active, paused
+    payment_status: str = Field(default="pending")  # pending, admin_approved, paid_live
 
 
 class GymDealUpdateRequest(BaseModel):
@@ -293,6 +295,21 @@ class GymPassGenerateRequest(BaseModel):
     max_uses: int = Field(default=1, ge=1, le=5000)
     batch_label: str = Field(default="Member Access Pass", max_length=80)
     custom_code: Optional[str] = Field(default=None, max_length=48)
+    expires_in_days: int = Field(default=30, ge=1, le=365)
+
+
+class AdminCreateInvitationRequest(BaseModel):
+    invited_email: Optional[str] = Field(default=None, max_length=255)
+    note: str = Field(default="", max_length=160)
+    expires_in_days: int = Field(default=7, ge=1, le=90)
+
+
+class AdminCreateGymPassRequest(BaseModel):
+    max_uses: int = Field(default=1, ge=1, le=500)
+    batch_label: str = Field(default="Admin Issued Pass", max_length=80)
+    assigned_email: Optional[str] = Field(default=None, max_length=255)
+    custom_code: Optional[str] = Field(default=None, max_length=48)
+    expires_in_days: int = Field(default=30, ge=1, le=365)
 
 
 class GymAssignMemberRequest(BaseModel):
@@ -392,4 +409,5 @@ class OAuthLoginRequest(BaseModel):
     redirect_uri: Optional[str] = Field(default=None, max_length=512)
     full_name: Optional[str] = Field(default=None, max_length=120)
     fallback_email: Optional[str] = Field(default=None, max_length=255)
+    invite_code: Optional[str] = Field(default=None, max_length=64)
     profile: Optional[OAuthOnboardingProfileInput] = None

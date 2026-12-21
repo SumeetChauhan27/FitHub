@@ -154,24 +154,31 @@ def test_freemium_gates_and_upgrade_flow(client: TestClient):
     assert denied_up.status_code == 403
     assert denied_up.json()["error"]["code"] == "HTTP_403"
 
-    # Verified checkout flow activates Pro in sandbox dev/test and unlocks unlimited routines + AI coach
+    # Private testing disables simulated payments; verified admin-approved Gym Pass unlocks Pro routines & AI coach
     ord_r = client.post(
         "/api/v1/payments/checkout/create-order",
         headers=_auth_header(tok),
         json={"plan_id": "plan-pro-monthly", "payment_method": "upi_autopay"},
     )
-    assert ord_r.status_code == 200
-    up = client.post(
-        "/api/v1/payments/checkout/verify",
-        headers=_auth_header(tok),
+    assert ord_r.status_code == 503
+
+    ptok = _demo_token(client, "demo-creator")
+    deal = client.post(
+        "/api/v1/admin/gym-deals",
+        headers=_auth_header(ptok),
         json={
-            "plan_id": "plan-pro-monthly",
-            "order_id": ord_r.json()["order_id"],
-            "payment_id": "pay_freemium_gate_01",
-            "payment_method": "upi_autopay",
-            "payer_handle": "gate@okaxis",
-            "auto_debit_consent": True,
+            "gym_name": "Freemium Unlock Gym",
+            "partner_code": f"FREEU{uuid.uuid4().hex[:5].upper()}",
+            "owner_name": "Gate Owner",
+            "owner_email": f"gateowner_{uuid.uuid4().hex[:6]}@gym.in",
+            "seat_limit": 5,
+            "payment_status": "admin_approved",
         },
+    ).json()
+    up = client.post(
+        "/api/v1/gym/member/redeem",
+        headers=_auth_header(tok),
+        json={"pass_code": deal["starter_pass_code"]},
     )
     assert up.status_code == 200
     assert up.json()["subscription_tier"] == "pro"
@@ -314,79 +321,142 @@ def test_inr_autopay_checkout_and_mandate_lifecycle(client: TestClient):
     assert st0.status_code == 200
     assert st0.json()["monthly_inr"] == 99
     assert st0.json()["yearly_inr"] == 1099
-    assert st0.json()["gateway_mode"] == "sandbox_autopay"
     assert st0.json()["mandates"] == []
 
-    ord_m = client.post(
+    # Default private testing mode: payments are disabled so checkout & verify fail closed
+    blocked_order = client.post(
         "/api/v1/payments/checkout/create-order",
         headers=_auth_header(tok),
         json={"plan_id": "plan-pro-monthly", "payment_method": "upi_autopay"},
     )
-    assert ord_m.status_code == 200
-    om = ord_m.json()
-    assert om["amount_inr"] == 99
-    assert om["amount_paise"] == 9900
-    assert om["currency"] == "INR"
+    assert blocked_order.status_code == 503
 
-    no_consent = client.post(
+    blocked_verify = client.post(
         "/api/v1/payments/checkout/verify",
         headers=_auth_header(tok),
         json={
             "plan_id": "plan-pro-monthly",
-            "order_id": om["order_id"],
-            "payment_id": "pay_noconsent",
-            "payment_method": "upi_autopay",
-            "payer_handle": "harshad@okaxis",
-            "auto_debit_consent": False,
-        },
-    )
-    assert no_consent.status_code == 400
-
-    ver_m = client.post(
-        "/api/v1/payments/checkout/verify",
-        headers=_auth_header(tok),
-        json={
-            "plan_id": "plan-pro-monthly",
-            "order_id": om["order_id"],
-            "payment_id": "pay_mo_01",
+            "order_id": "order_fake_123",
+            "payment_id": "pay_fake_123",
+            "signature": "sandbox_sig",
             "payment_method": "upi_autopay",
             "payer_handle": "harshad@okaxis",
             "auto_debit_consent": True,
         },
     )
-    assert ver_m.status_code == 200
-    vm = ver_m.json()
-    assert vm["status"] == "pro_activated"
-    assert vm["subscription_tier"] == "pro"
-    assert vm["amount_debited_inr"] == 99
-    assert vm["net_to_merchant_inr"] == 97.02
+    assert blocked_verify.status_code == 503
+    me_still_free = client.get("/api/v1/auth/me", headers=_auth_header(tok)).json()
+    assert me_still_free["subscription_tier"] == "free"
 
-    ord_y = client.post(
-        "/api/v1/payments/checkout/create-order",
-        headers=_auth_header(tok),
-        json={"plan_id": "plan-pro-annual", "payment_method": "card_emandate"},
-    )
-    assert ord_y.status_code == 200
-    oy = ord_y.json()
-    assert oy["amount_inr"] == 1099
-    assert oy["amount_paise"] == 109900
+    # When live payments + Razorpay secrets are explicitly enabled, only genuine HMAC signatures verify
+    import hashlib
+    import hmac
 
-    ver_y = client.post(
-        "/api/v1/payments/checkout/verify",
-        headers=_auth_header(tok),
-        json={
-            "plan_id": "plan-pro-annual",
-            "order_id": oy["order_id"],
-            "payment_id": "pay_yr_01",
-            "payment_method": "card_emandate",
-            "payer_handle": "visa-4242",
-            "auto_debit_consent": True,
-        },
-    )
-    assert ver_y.status_code == 200
-    vy = ver_y.json()
-    assert vy["amount_debited_inr"] == 1099
-    assert vy["net_to_merchant_inr"] == 1077.02
+    prev_pay = os.environ.get("FITHUB_PAYMENTS_ENABLED")
+    prev_kid = os.environ.get("RAZORPAY_KEY_ID")
+    prev_ksec = os.environ.get("RAZORPAY_KEY_SECRET")
+    os.environ["FITHUB_PAYMENTS_ENABLED"] = "true"
+    os.environ["RAZORPAY_KEY_ID"] = "rzp_test_key_id"
+    os.environ["RAZORPAY_KEY_SECRET"] = "rzp_test_secret_123456"
+    get_settings.cache_clear()
+    try:
+        ord_m = client.post(
+            "/api/v1/payments/checkout/create-order",
+            headers=_auth_header(tok),
+            json={"plan_id": "plan-pro-monthly", "payment_method": "upi_autopay"},
+        )
+        assert ord_m.status_code == 200
+        om = ord_m.json()
+        assert om["amount_inr"] == 99
+        assert om["amount_paise"] == 9900
+        assert om["currency"] == "INR"
+
+        bad_sig = client.post(
+            "/api/v1/payments/checkout/verify",
+            headers=_auth_header(tok),
+            json={
+                "plan_id": "plan-pro-monthly",
+                "order_id": om["order_id"],
+                "payment_id": "pay_mo_01",
+                "signature": "sandbox_sig",
+                "payment_method": "upi_autopay",
+                "payer_handle": "harshad@okaxis",
+                "auto_debit_consent": True,
+            },
+        )
+        assert bad_sig.status_code == 400
+
+        no_consent = client.post(
+            "/api/v1/payments/checkout/verify",
+            headers=_auth_header(tok),
+            json={
+                "plan_id": "plan-pro-monthly",
+                "order_id": om["order_id"],
+                "payment_id": "pay_noconsent",
+                "signature": "bad_sig",
+                "payment_method": "upi_autopay",
+                "payer_handle": "harshad@okaxis",
+                "auto_debit_consent": False,
+            },
+        )
+        assert no_consent.status_code == 400
+
+        sig_m = hmac.new(b"rzp_test_secret_123456", f"{om['order_id']}|pay_mo_01".encode(), hashlib.sha256).hexdigest()
+        ver_m = client.post(
+            "/api/v1/payments/checkout/verify",
+            headers=_auth_header(tok),
+            json={
+                "plan_id": "plan-pro-monthly",
+                "order_id": om["order_id"],
+                "payment_id": "pay_mo_01",
+                "signature": sig_m,
+                "payment_method": "upi_autopay",
+                "payer_handle": "harshad@okaxis",
+                "auto_debit_consent": True,
+            },
+        )
+        assert ver_m.status_code == 200
+        vm = ver_m.json()
+        assert vm["status"] == "pro_activated"
+        assert vm["subscription_tier"] == "pro"
+        assert vm["amount_debited_inr"] == 99
+        assert vm["net_to_merchant_inr"] == 97.02
+
+        ord_y = client.post(
+            "/api/v1/payments/checkout/create-order",
+            headers=_auth_header(tok),
+            json={"plan_id": "plan-pro-annual", "payment_method": "card_emandate"},
+        )
+        assert ord_y.status_code == 200
+        oy = ord_y.json()
+        assert oy["amount_inr"] == 1099
+        assert oy["amount_paise"] == 109900
+
+        sig_y = hmac.new(b"rzp_test_secret_123456", f"{oy['order_id']}|pay_yr_01".encode(), hashlib.sha256).hexdigest()
+        ver_y = client.post(
+            "/api/v1/payments/checkout/verify",
+            headers=_auth_header(tok),
+            json={
+                "plan_id": "plan-pro-annual",
+                "order_id": oy["order_id"],
+                "payment_id": "pay_yr_01",
+                "signature": sig_y,
+                "payment_method": "card_emandate",
+                "payer_handle": "visa-4242",
+                "auto_debit_consent": True,
+            },
+        )
+        assert ver_y.status_code == 200
+        vy = ver_y.json()
+        assert vy["amount_debited_inr"] == 1099
+        assert vy["net_to_merchant_inr"] == 1077.02
+    finally:
+        for k, v in (("FITHUB_PAYMENTS_ENABLED", prev_pay), ("RAZORPAY_KEY_ID", prev_kid), ("RAZORPAY_KEY_SECRET", prev_ksec)):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        get_settings.cache_clear()
 
     st1 = client.get("/api/v1/payments/status", headers=_auth_header(tok))
     assert st1.status_code == 200
@@ -458,7 +528,22 @@ def test_mssp_gym_bulk_deals_owner_portal_and_member_passes(client: TestClient):
     )
     assert forbidden.status_code == 403
 
-    # 3. Platform Owner customizes deal pricing to a flat bulk rate (2500 with 10% off = 2250)
+    # 3. Unapproved / unpaid deal cannot issue passes or process sandbox B2B billing
+    unapproved_gen = client.post(
+        f"/api/v1/gym/owner/passes/generate?gym_id={gym_id}",
+        headers=_auth_header(otok),
+        json={"quantity": 1, "max_uses": 5, "custom_code": "TITAN-VIP"},
+    )
+    assert unapproved_gen.status_code == 403
+
+    pay_b2b_blocked = client.post(
+        f"/api/v1/gym/owner/pay-deal?gym_id={gym_id}",
+        headers=_auth_header(otok),
+        json={"payment_method": "upi_autopay", "payer_handle": "karan@okhdfc", "auto_debit_consent": True},
+    )
+    assert pay_b2b_blocked.status_code == 503
+
+    # Platform Owner customizes deal pricing to flat bulk rate (2500 with 10% off = 2250) and explicitly approves it
     patched = client.patch(
         f"/api/v1/admin/gym-deals/{gym_id}",
         headers=_auth_header(ptok),
@@ -467,22 +552,15 @@ def test_mssp_gym_bulk_deals_owner_portal_and_member_passes(client: TestClient):
             "custom_deal_price_inr": 2500,
             "discount_pct": 10,
             "offer_title": "Custom Titan Flat Deal",
+            "payment_status": "admin_approved",
         },
     )
     assert patched.status_code == 200
     assert patched.json()["deal"]["final_deal_price_inr"] == 2250
     assert patched.json()["deal"]["net_to_merchant_inr"] == 2205.0
+    assert patched.json()["deal"]["payment_status"] == "admin_approved"
 
-    # 4. Gym Owner settles bulk deal auto-debit and issues pass + direct email seat
-    pay_b2b = client.post(
-        f"/api/v1/gym/owner/pay-deal?gym_id={gym_id}",
-        headers=_auth_header(otok),
-        json={"payment_method": "upi_autopay", "payer_handle": "karan@okhdfc", "auto_debit_consent": True},
-    )
-    assert pay_b2b.status_code == 200
-    assert pay_b2b.json()["amount_debited_inr"] == 2250
-    assert pay_b2b.json()["net_to_merchant_inr"] == 2205.0
-
+    # 4. Once admin-approved, Gym Owner can issue passes & assign seats
     gen = client.post(
         f"/api/v1/gym/owner/passes/generate?gym_id={gym_id}",
         headers=_auth_header(otok),
@@ -1725,7 +1803,7 @@ def test_stage0_subscription_security_razorpay_webhooks_and_alembic(client: Test
     alembic_command.upgrade(alembic_cfg, "head")
     mig_engine = sa_create_engine(f"sqlite:///{mig_db}")
     tables = set(sa_inspect(mig_engine).get_table_names())
-    assert {"users", "user_profiles", "payment_orders", "payment_webhook_events", "workout_plans", "user_oauth_identities"}.issubset(tables)
+    assert {"users", "user_profiles", "payment_orders", "payment_webhook_events", "workout_plans", "user_oauth_identities", "beta_invitations"}.issubset(tables)
     mig_engine.dispose()
 
     # 3. Order ownership, replay prevention & Razorpay HMAC verification
@@ -1738,6 +1816,7 @@ def test_stage0_subscription_security_razorpay_webhooks_and_alembic(client: Test
         json={"email": f"pay2_{uuid.uuid4().hex[:8]}@fithub.in", "password": "Password123!", "full_name": "Pay Two"},
     ).json()["access_token"]
 
+    monkeypatch.setenv("FITHUB_PAYMENTS_ENABLED", "true")
     monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_stage0")
     monkeypatch.setenv("RAZORPAY_KEY_SECRET", "rzp_secret_stage0_key")
     monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", "rzp_webhook_stage0_sec")
@@ -2015,3 +2094,302 @@ def test_stage3_athlete_score_pillars_and_weekly_digest(client: TestClient):
     # Also embedded on /api/v1/dashboard without breaking existing payload
     dash = client.get("/api/v1/dashboard", headers=_auth_header(tok)).json()
     assert dash["athlete_score_summary"]["athlete_score"] == fas_after["athlete_score"]
+
+
+def test_phase2_private_invite_only_registration_oauth_and_bruteforce(client: TestClient):
+    import datetime as dt
+    from app.database import SessionLocal
+    from app.engines.invitations import hash_invite_code, reset_rate_limits
+    from app.models import BetaInvitation
+
+    reset_rate_limits()
+    ptok = _demo_token(client, "demo-creator")
+
+    # Non-admin user cannot create or list invitations
+    reg_open = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"open_user_{uuid.uuid4().hex[:6]}@fithub.in",
+            "password": "Password123!",
+            "full_name": "Open Tester",
+        },
+    )
+    assert reg_open.status_code == 201
+    member_tok = reg_open.json()["access_token"]
+    assert client.get("/api/v1/admin/invitations", headers=_auth_header(member_tok)).status_code == 403
+    assert client.post("/api/v1/admin/invitations", headers=_auth_header(member_tok), json={}).status_code == 403
+
+    # Admin creates hashed single-use invites
+    inv1_res = client.post(
+        "/api/v1/admin/invitations",
+        headers=_auth_header(ptok),
+        json={"invited_email": "beta1@fithub.in", "note": "Tester 1", "expires_in_days": 7},
+    )
+    assert inv1_res.status_code == 201
+    inv1 = inv1_res.json()["invitation"]
+    code1 = inv1["invite_code"]
+    assert code1.startswith("FH-")
+
+    inv2 = client.post(
+        "/api/v1/admin/invitations",
+        headers=_auth_header(ptok),
+        json={"note": "Expired test invite", "expires_in_days": 7},
+    ).json()["invitation"]
+    code2 = inv2["invite_code"]
+
+    inv3 = client.post(
+        "/api/v1/admin/invitations",
+        headers=_auth_header(ptok),
+        json={"note": "Revoked test invite", "expires_in_days": 7},
+    ).json()["invitation"]
+    code3 = inv3["invite_code"]
+    assert client.post(f"/api/v1/admin/invitations/{inv3['id']}/revoke", headers=_auth_header(ptok)).status_code == 200
+
+    # Force inv2 expired in DB and verify DB stores SHA-256 hash rather than plaintext code
+    with SessionLocal() as db:
+        row1 = db.query(BetaInvitation).filter(BetaInvitation.id == inv1["id"]).first()
+        assert row1 is not None
+        assert row1.code_hash == hash_invite_code(code1)
+        assert code1 not in row1.code_hash
+        row2 = db.query(BetaInvitation).filter(BetaInvitation.id == inv2["id"]).first()
+        assert row2 is not None
+        row2.expires_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1)
+        db.commit()
+
+    # Enable invite-only mode and Google test verifier
+    prev_invite = os.environ.get("FITHUB_PRIVATE_INVITE_ONLY")
+    prev_gid = os.environ.get("FITHUB_GOOGLE_CLIENT_IDS")
+    os.environ["FITHUB_PRIVATE_INVITE_ONLY"] = "true"
+    os.environ["FITHUB_GOOGLE_CLIENT_IDS"] = "test-google-client-id"
+    get_settings.cache_clear()
+    try:
+        health_res = client.get("/api/v1/health").json()
+        assert health_res["private_invite_only"] is True
+        assert health_res["payments_enabled"] is False
+
+        # Missing / wrong / mismatched / expired / revoked invites are all rejected
+        assert client.post(
+            "/api/v1/auth/register",
+            json={"email": "noinv@fithub.in", "password": "Password123!", "full_name": "No Inv"},
+        ).status_code == 403
+        assert client.post(
+            "/api/v1/auth/register",
+            json={"email": "wrong@fithub.in", "password": "Password123!", "full_name": "Wrong Inv", "invite_code": "FH-BAD0-0000-0000"},
+        ).status_code == 403
+        assert client.post(
+            "/api/v1/auth/register",
+            json={"email": "other@fithub.in", "password": "Password123!", "full_name": "Mismatch Inv", "invite_code": code1},
+        ).status_code == 403
+        assert client.post(
+            "/api/v1/auth/register",
+            json={"email": "expired@fithub.in", "password": "Password123!", "full_name": "Expired Inv", "invite_code": code2},
+        ).status_code == 403
+        assert client.post(
+            "/api/v1/auth/register",
+            json={"email": "revoked@fithub.in", "password": "Password123!", "full_name": "Revoked Inv", "invite_code": code3},
+        ).status_code == 403
+
+        # Valid invite registers cleanly and is single-use
+        ok_reg = client.post(
+            "/api/v1/auth/register",
+            json={"email": "beta1@fithub.in", "password": "Password123!", "full_name": "Beta One", "invite_code": code1},
+        )
+        assert ok_reg.status_code == 201
+        assert client.post(
+            "/api/v1/auth/register",
+            json={"email": "beta1_again@fithub.in", "password": "Password123!", "full_name": "Reuse Try", "invite_code": code1},
+        ).status_code == 403
+
+        # Existing accounts continue to log in without an invitation
+        existing_login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "beta1@fithub.in", "password": "Password123!"},
+        )
+        assert existing_login.status_code == 200
+
+        # Admin list never echoes plaintext secret
+        listed = client.get("/api/v1/admin/invitations", headers=_auth_header(ptok)).json()["invitations"]
+        assert all("invite_code" not in item for item in listed)
+
+        # Brute-force protection triggers 429 on repeated invalid attempts
+        bf_email = f"bf_{uuid.uuid4().hex[:6]}@fithub.in"
+        statuses = [
+            client.post(
+                "/api/v1/auth/register",
+                json={"email": bf_email, "password": "Password123!", "full_name": "Brute Force", "invite_code": "FH-0000-0000-0000"},
+            ).status_code
+            for _ in range(9)
+        ]
+        assert 429 in statuses
+
+        # OAuth new-user onboarding must also respect invite_code while existing OAuth user bypasses invite check
+        from app.engines.oauth import VerifiedOAuthClaims
+
+        with pytest.MonkeyPatch.context() as mp:
+            oauth_inv = client.post(
+                "/api/v1/admin/invitations",
+                headers=_auth_header(ptok),
+                json={"invited_email": "oauthbeta@fithub.in", "note": "OAuth tester"},
+            ).json()["invitation"]["invite_code"]
+
+            mp.setattr(
+                "app.main.verify_oauth_credentials",
+                lambda **kwargs: VerifiedOAuthClaims(
+                    provider="google",
+                    subject="sub-oauth-beta-1",
+                    email="oauthbeta@fithub.in",
+                    email_verified=True,
+                    full_name="OAuth Beta",
+                ),
+            )
+            no_oauth_inv = client.post(
+                "/api/v1/auth/oauth/login",
+                json={"provider": "google", "id_token": "tok"},
+            )
+            assert no_oauth_inv.status_code == 403
+
+            with_oauth_inv = client.post(
+                "/api/v1/auth/oauth/login",
+                json={"provider": "google", "id_token": "tok", "invite_code": oauth_inv},
+            )
+            assert with_oauth_inv.status_code == 200
+            assert with_oauth_inv.json()["is_new_user"] is True
+
+            # Re-login of same existing user succeeds without invite code
+            relogin_oauth = client.post(
+                "/api/v1/auth/oauth/login",
+                json={"provider": "google", "id_token": "tok"},
+            )
+            assert relogin_oauth.status_code == 200
+            assert relogin_oauth.json()["is_new_user"] is False
+    finally:
+        reset_rate_limits()
+        for k, v in (("FITHUB_PRIVATE_INVITE_ONLY", prev_invite), ("FITHUB_GOOGLE_CLIENT_IDS", prev_gid)):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        get_settings.cache_clear()
+
+
+def test_phase2_gym_pass_security_https_guard_and_alembic_upgrade(client: TestClient):
+    import datetime as dt
+    import subprocess
+    from app.database import SessionLocal
+    from app.engines.invitations import reset_rate_limits
+    from app.models import GymMemberPass
+
+    reset_rate_limits()
+    ptok = _demo_token(client, "demo-creator")
+
+    # Outside demo mode, seeded/predictable codes cannot be redeemed
+    u1_tok = client.post(
+        "/api/v1/auth/register",
+        json={"email": f"gsec1_{uuid.uuid4().hex[:6]}@fithub.in", "password": "Password123!", "full_name": "GSec 1"},
+    ).json()["access_token"]
+    u2_tok = client.post(
+        "/api/v1/auth/register",
+        json={"email": f"gsec2_{uuid.uuid4().hex[:6]}@fithub.in", "password": "Password123!", "full_name": "GSec 2"},
+    ).json()["access_token"]
+
+    for predictable in ("IRON-VIP01", "ZENITH-PRO100", "IRONPULSE-DESK"):
+        assert client.post("/api/v1/gym/member/redeem", headers=_auth_header(u1_tok), json={"pass_code": predictable}).status_code == 403
+
+    # Admin-approved deal allows admin-created expiring single-use pass and revocation
+    deal = client.post(
+        "/api/v1/admin/gym-deals",
+        headers=_auth_header(ptok),
+        json={
+            "gym_name": "Phase2 Pass Gym",
+            "partner_code": f"P2GYM{uuid.uuid4().hex[:4].upper()}",
+            "owner_name": "P2 Owner",
+            "owner_email": f"p2owner_{uuid.uuid4().hex[:5]}@gym.in",
+            "seat_limit": 10,
+            "payment_status": "admin_approved",
+        },
+    ).json()["deal"]
+
+    pass_res = client.post(
+        f"/api/v1/admin/gym-deals/{deal['id']}/passes",
+        headers=_auth_header(ptok),
+        json={"max_uses": 1, "batch_label": "Single Use Beta", "expires_in_days": 14},
+    )
+    assert pass_res.status_code == 201
+    p_obj = pass_res.json()["pass"]
+    assert p_obj["expires_at"] is not None
+
+    # Non-admin cannot issue or revoke admin passes
+    assert client.post(
+        f"/api/v1/admin/gym-deals/{deal['id']}/passes",
+        headers=_auth_header(u1_tok),
+        json={"max_uses": 1},
+    ).status_code == 403
+
+    # Expired pass rejected
+    exp_pass = client.post(
+        f"/api/v1/admin/gym-deals/{deal['id']}/passes",
+        headers=_auth_header(ptok),
+        json={"max_uses": 5, "batch_label": "Will Expire"},
+    ).json()["pass"]
+    with SessionLocal() as db:
+        row = db.query(GymMemberPass).filter(GymMemberPass.id == exp_pass["id"]).first()
+        row.expires_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)
+        db.commit()
+    assert client.post("/api/v1/gym/member/redeem", headers=_auth_header(u1_tok), json={"pass_code": exp_pass["pass_code"]}).status_code == 400
+
+    # Revoked pass rejected
+    rev_pass = client.post(
+        f"/api/v1/admin/gym-deals/{deal['id']}/passes",
+        headers=_auth_header(ptok),
+        json={"max_uses": 5, "batch_label": "Will Revoke"},
+    ).json()["pass"]
+    assert client.post(f"/api/v1/admin/gym-passes/{rev_pass['id']}/revoke", headers=_auth_header(ptok)).status_code == 200
+    assert client.post("/api/v1/gym/member/redeem", headers=_auth_header(u1_tok), json={"pass_code": rev_pass["pass_code"]}).status_code == 400
+
+    # Single-use pass succeeds once and rejects second user
+    assert client.post("/api/v1/gym/member/redeem", headers=_auth_header(u1_tok), json={"pass_code": p_obj["pass_code"]}).status_code == 200
+    assert client.post("/api/v1/gym/member/redeem", headers=_auth_header(u2_tok), json={"pass_code": p_obj["pass_code"]}).status_code == 400
+
+    # Production Settings checks: reject placeholder postgres credentials & weak secrets
+    with pytest.raises(ValueError):
+        Settings(
+            app_env="production",
+            database_url="postgresql+psycopg2://fithub:change-me-strong-password@postgres:5432/fithub",
+            jwt_secret="X9kP2mQ7vR4nL8wZ3jB6cN1yT5fH0sD",
+            allow_demo_profiles=False,
+        )
+
+    # FITHUB_REQUIRE_HTTPS blocks plain HTTP API calls while permitting forwarded HTTPS
+    prev_https = os.environ.get("FITHUB_REQUIRE_HTTPS")
+    os.environ["FITHUB_REQUIRE_HTTPS"] = "true"
+    get_settings.cache_clear()
+    try:
+        assert client.get("/api/v1/subscriptions/plans", headers=_auth_header(u1_tok)).status_code == 403
+        assert client.get("/api/v1/subscriptions/plans", headers={**_auth_header(u1_tok), "x-forwarded-proto": "https"}).status_code == 200
+    finally:
+        if prev_https is None:
+            os.environ.pop("FITHUB_REQUIRE_HTTPS", None)
+        else:
+            os.environ["FITHUB_REQUIRE_HTTPS"] = prev_https
+        get_settings.cache_clear()
+
+    # Alembic revision 2 upgrade head against fresh disposable SQLite database
+    mig_fd, mig_db = tempfile.mkstemp(prefix="fithub_alembic_", suffix=".db")
+    os.close(mig_fd)
+    try:
+        env = dict(os.environ)
+        env["FITHUB_DATABASE_URL"] = f"sqlite:///{mig_db}"
+        res = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=_BACKEND_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr
+    finally:
+        try:
+            os.remove(mig_db)
+        except OSError:
+            pass

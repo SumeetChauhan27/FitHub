@@ -62,12 +62,13 @@ import {
 interface Props {
   mode: "new_user" | "existing_user_incomplete";
   initialDraft?: Partial<OnboardingDraft>;
+  inviteRequired?: boolean;
   busy?: boolean;
   errorText?: string;
   onBackToLogin?: () => void;
   onCompleteNewUser: (payload: EmailSignupPayload) => Promise<void>;
   onCompleteExistingUser: (draft: OnboardingDraft) => Promise<void>;
-  onOAuthNewUser?: (oauth: OAuthClientPayload, draft: OnboardingDraft) => Promise<void>;
+  onOAuthNewUser?: (oauth: OAuthClientPayload, draft: OnboardingDraft, inviteCode?: string) => Promise<void>;
 }
 
 const WELCOME_SLIDES = [
@@ -163,6 +164,7 @@ function computeAge(month: number, year: number): number {
 export const OnboardingFlow: React.FC<Props> = ({
   mode,
   initialDraft,
+  inviteRequired = false,
   busy = false,
   errorText = "",
   onBackToLogin,
@@ -262,6 +264,7 @@ export const OnboardingFlow: React.FC<Props> = ({
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [localError, setLocalError] = useState("");
 
   useEffect(() => {
@@ -453,10 +456,15 @@ export const OnboardingFlow: React.FC<Props> = ({
       setLocalError("Password must be at least 6 characters.");
       return;
     }
+    if (inviteRequired && !inviteCode.trim()) {
+      setLocalError("Enter your private beta invitation code to create an account.");
+      return;
+    }
     await onCompleteNewUser({
       full_name: fullName.trim(),
       email: email.trim().toLowerCase(),
       password,
+      invite_code: inviteCode.trim() ? inviteCode.trim().toUpperCase() : undefined,
       draft: buildDraft(),
     });
   }
@@ -780,6 +788,18 @@ export const OnboardingFlow: React.FC<Props> = ({
             placeholderTextColor={COLORS.muted}
             style={styles.textInput}
           />
+          <TextInput
+            value={inviteCode}
+            onChangeText={setInviteCode}
+            autoCapitalize="characters"
+            placeholder={
+              inviteRequired
+                ? "Private Beta Invite Code (required, e.g. FH-XXXX-XXXX-XXXX)"
+                : "Beta Invite Code (required if private testing is active)"
+            }
+            placeholderTextColor={COLORS.muted}
+            style={styles.textInput}
+          />
 
           <TouchableOpacity style={[styles.primaryPill, { opacity: busy ? 0.6 : 1 }]} disabled={busy} onPress={submitSignup}>
             <Text style={styles.primaryPillText}>{busy ? "Creating account..." : "Continue with email"}</Text>
@@ -792,7 +812,15 @@ export const OnboardingFlow: React.FC<Props> = ({
               onStatusMessage={(msg) => setLocalError(msg)}
               onSubmitOAuth={async (oauthPayload) => {
                 setLocalError("");
-                await onOAuthNewUser(oauthPayload, buildDraft());
+                if (inviteRequired && !inviteCode.trim()) {
+                  setLocalError("Enter your private beta invitation code before continuing.");
+                  return;
+                }
+                await onOAuthNewUser(
+                  oauthPayload,
+                  buildDraft(),
+                  inviteCode.trim() ? inviteCode.trim().toUpperCase() : undefined
+                );
               }}
             />
           )}

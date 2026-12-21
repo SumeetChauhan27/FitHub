@@ -37,6 +37,11 @@ from .engines.nutrition_ai import (
     get_eating_out_guidance,
 )
 from .engines.gym_deals import compute_gym_deal_pricing, generate_pass_code, normalize_partner_code
+from .engines.invitations import (
+    create_beta_invitation,
+    enforce_rate_limit,
+    verify_and_consume_invitation,
+)
 from .engines.payments import (
     calculate_payout_inr,
     create_checkout_order,
@@ -62,6 +67,7 @@ from .engines.weight_planner import (
 from .models import (
     AiCoachMessage,
     BadgeDefinition,
+    BetaInvitation,
     BodyMeasurement,
     Challenge,
     ChallengeJoin,
@@ -105,6 +111,8 @@ from .models import (
     WorkoutRoutine,
 )
 from .schemas import (
+    AdminCreateGymPassRequest,
+    AdminCreateInvitationRequest,
     BodyMeasurementRequest,
     CheckoutCreateOrderRequest,
     CheckoutVerifyRequest,
@@ -199,6 +207,10 @@ def _ensure_sqlite_profile_columns() -> None:
                 if col not in wl_cols:
                     conn.execute(text(ddl))
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_workout_client_event_idx ON workout_logs (user_id, client_event_id)"))
+        if "gym_member_passes" in insp.get_table_names():
+            gp_cols = {c["name"] for c in insp.get_columns("gym_member_passes")}
+            if "expires_at" not in gp_cols:
+                conn.execute(text("ALTER TABLE gym_member_passes ADD COLUMN expires_at TIMESTAMP"))
 
 
 def _compute_age_from_dob(birth_month: Optional[int], birth_year: Optional[int], fallback_age: int) -> int:
@@ -228,12 +240,25 @@ def _assert_locked_fields_unchanged(prof: UserProfile, updates: dict) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    get_settings()
+    current_settings = get_settings()
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_profile_columns()
     db = SessionLocal()
     try:
         seed_fithub_if_empty(db)
+        if not current_settings.is_demo_allowed:
+            demo_passes = (
+                db.query(GymMemberPass)
+                .filter(
+                    GymMemberPass.pass_code.in_(("IRON-VIP01", "IRONPULSE-DESK", "ZENITH-PRO100")),
+                    GymMemberPass.status == "active",
+                )
+                .all()
+            )
+            if demo_passes:
+                for dp in demo_passes:
+                    dp.status = "revoked"
+                db.commit()
         ensure_badge_catalog(db)
         ensure_exercise_catalog(db)
     finally:
@@ -271,14 +296,19 @@ def configure_cors_and_security(fastapi_app: FastAPI, app_settings) -> None:
 
     @fastapi_app.middleware("http")
     async def add_standard_headers(request: Request, call_next):
+        current_settings = get_settings()
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+        is_local_healthcheck = request.url.path == "/api/v1/health" and (request.url.hostname or "").lower() in ("127.0.0.1", "localhost")
+        if current_settings.require_https and proto != "https" and not is_local_healthcheck:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "HTTPS is required for hosted FitHub API requests."},
+            )
         resp = await call_next(request)
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "SAMEORIGIN"
         resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        if (
-            get_settings().app_env == "production"
-            and (request.headers.get("x-forwarded-proto") == "https" or request.url.scheme == "https")
-        ):
+        if current_settings.app_env == "production" and proto == "https":
             resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return resp
 
@@ -420,6 +450,23 @@ def _grant_user_gym_tier(db: Session, *, user: User, tier: str) -> None:
     db.add(UserSubscription(user_id=user.id, plan_id=plan_id, status="active", provider="b2b_gym_bulk"))
 
 
+ALLOWED_GYM_PAYMENT_STATUSES = ("paid_live", "admin_approved")
+
+
+def _as_utc(ts: Optional[dt.datetime]) -> Optional[dt.datetime]:
+    if ts is None:
+        return None
+    if ts.tzinfo is None:
+        return ts.replace(tzinfo=dt.timezone.utc)
+    return ts.astimezone(dt.timezone.utc)
+
+
+def _client_rate_key(request: Request, fallback: str = "") -> str:
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    host = forwarded or (request.client.host if request.client else "unknown")
+    return f"{host}:{fallback}".strip(":")
+
+
 def _downgrade_if_no_other_paid_access(db: Session, user: User) -> None:
     db.flush()
     other_gym = (
@@ -429,6 +476,7 @@ def _downgrade_if_no_other_paid_access(db: Session, user: User) -> None:
             GymMembership.user_id == user.id,
             GymMembership.status == "active",
             GymPartner.status == "active",
+            GymPartner.payment_status.in_(ALLOWED_GYM_PAYMENT_STATUSES),
         )
         .first()
     )
@@ -449,11 +497,28 @@ def _downgrade_if_no_other_paid_access(db: Session, user: User) -> None:
         user.subscription_tier = "free"
 
 
-def _claim_gym_pass_for_user(db: Session, *, user: User, pass_code: str) -> dict:
+def _claim_gym_pass_for_user(db: Session, *, user: User, pass_code: str, rate_key: str = "") -> dict:
+    current_settings = get_settings()
+    enforce_rate_limit(
+        "gym_pass",
+        rate_key or user.id,
+        limit=10,
+        window_seconds=300,
+        detail="Too many Gym Pass attempts. Please wait a few minutes and try again.",
+    )
     code = pass_code.strip().upper()
+    if not current_settings.is_demo_allowed and code in ("IRON-VIP01", "IRONPULSE-DESK", "ZENITH-PRO100"):
+        raise HTTPException(status_code=403, detail="Sample gym pass codes are disabled outside demo environments")
+
     gp = db.query(GymMemberPass).filter(func.upper(GymMemberPass.pass_code) == code).first()
     if not gp:
         raise HTTPException(status_code=404, detail="Invalid Gym Pass Code")
+    now = dt.datetime.now(dt.timezone.utc)
+    expires_at = _as_utc(gp.expires_at)
+    if expires_at is not None and expires_at <= now:
+        gp.status = "expired"
+        db.flush()
+        raise HTTPException(status_code=400, detail="Gym Pass Code has expired")
     if gp.status != "active" or gp.uses_count >= gp.max_uses:
         raise HTTPException(status_code=400, detail="Gym Pass Code is expired or already used")
     if gp.assigned_email and gp.assigned_email.strip().lower() != user.email.lower():
@@ -462,6 +527,11 @@ def _claim_gym_pass_for_user(db: Session, *, user: User, pass_code: str) -> dict
     gym = db.query(GymPartner).filter(GymPartner.id == gp.gym_id).first()
     if not gym or gym.status != "active":
         raise HTTPException(status_code=400, detail="This Gym Partner plan is currently paused or inactive")
+    if gym.payment_status not in ALLOWED_GYM_PAYMENT_STATUSES:
+        raise HTTPException(
+            status_code=403,
+            detail="This Gym Partner plan is not approved or paid yet",
+        )
 
     existing = (
         db.query(GymMembership)
@@ -477,7 +547,21 @@ def _claim_gym_pass_for_user(db: Session, *, user: User, pass_code: str) -> dict
     if needs_new_seat and counts["occupied_seats"] >= gym.seat_limit:
         raise HTTPException(status_code=400, detail=f"{gym.gym_name} has reached its {gym.seat_limit}-seat bulk limit")
 
-    gp.uses_count += 1
+    updated = (
+        db.query(GymMemberPass)
+        .filter(
+            GymMemberPass.id == gp.id,
+            GymMemberPass.status == "active",
+            GymMemberPass.uses_count < gp.max_uses,
+        )
+        .update(
+            {GymMemberPass.uses_count: GymMemberPass.uses_count + 1},
+            synchronize_session=False,
+        )
+    )
+    if updated != 1:
+        raise HTTPException(status_code=400, detail="Gym Pass Code is expired or already used")
+    db.refresh(gp)
     if gp.uses_count >= gp.max_uses:
         gp.status = "exhausted"
 
@@ -487,7 +571,7 @@ def _claim_gym_pass_for_user(db: Session, *, user: User, pass_code: str) -> dict
         existing.pass_code_used = gp.pass_code
         existing.status = "active"
         existing.revoked_at = None
-        existing.claimed_at = dt.datetime.now(dt.timezone.utc)
+        existing.claimed_at = now
     else:
         db.add(
             GymMembership(
@@ -529,6 +613,7 @@ def _activate_pending_gym_links(db: Session, user: User) -> None:
             func.lower(GymMembership.member_email) == email_low,
             GymMembership.status == "pending_signup",
             GymPartner.status == "active",
+            GymPartner.payment_status.in_(ALLOWED_GYM_PAYMENT_STATUSES),
         )
         .all()
     )
@@ -571,6 +656,7 @@ def _active_gym_sponsorship_for_user(db: Session, user: User) -> Optional[dict]:
             (GymMembership.user_id == user.id) | (func.lower(GymMembership.member_email) == user.email.lower()),
             GymMembership.status == "active",
             GymPartner.status == "active",
+            GymPartner.payment_status.in_(ALLOWED_GYM_PAYMENT_STATUSES),
         )
         .order_by(GymMembership.claimed_at.desc())
         .first()
@@ -607,11 +693,14 @@ def favicon():
 
 @app.get("/api/v1/health")
 def health(db: Session = Depends(get_db)):
+    current_settings = get_settings()
     return {
         "status": "ok",
         "brand": "FitHub",
         "version": settings.app_version,
         "platforms": ["iOS", "Android", "Web"],
+        "private_invite_only": current_settings.private_invite_only,
+        "payments_enabled": current_settings.payments_enabled,
         "exercises_count": db.query(Exercise).count(),
         "foods_count": db.query(FoodItem).count(),
         "classes_count": db.query(StudioClass).count(),
@@ -689,7 +778,8 @@ def _provision_user_profile_and_defaults(
 
 
 @app.post("/api/v1/auth/register", status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)):
+    current_settings = get_settings()
     email = payload.email.strip().lower()
     if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(status_code=409, detail="Email is already registered. Use Sign In instead.")
@@ -706,10 +796,19 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.add(user)
     db.flush()
 
+    if current_settings.private_invite_only:
+        verify_and_consume_invitation(
+            db,
+            invite_code=payload.invite_code,
+            user_email=email,
+            user_id=user.id,
+            rate_key=_client_rate_key(request, email),
+        )
+
     prof = _provision_user_profile_and_defaults(db, user=user, profile_cfg=payload)
     prof.disliked_exercises = [str(x).strip() for x in (payload.disliked_exercises or []) if str(x).strip()]
     if payload.gym_code and payload.gym_code.strip():
-        _claim_gym_pass_for_user(db, user=user, pass_code=payload.gym_code)
+        _claim_gym_pass_for_user(db, user=user, pass_code=payload.gym_code, rate_key=_client_rate_key(request, user.id))
     db.commit()
 
     token = create_access_token(user.id, user.email, user.role)
@@ -722,7 +821,7 @@ def oauth_providers():
 
 
 @app.post("/api/v1/auth/oauth/login")
-def oauth_login(payload: OAuthLoginRequest, db: Session = Depends(get_db)):
+def oauth_login(payload: OAuthLoginRequest, request: Request, db: Session = Depends(get_db)):
     import secrets
 
     current_settings = get_settings()
@@ -777,6 +876,14 @@ def oauth_login(payload: OAuthLoginRequest, db: Session = Depends(get_db)):
         )
         db.add(user)
         db.flush()
+        if current_settings.private_invite_only:
+            verify_and_consume_invitation(
+                db,
+                invite_code=payload.invite_code,
+                user_email=user_email,
+                user_id=user.id,
+                rate_key=_client_rate_key(request, user_email),
+            )
         db.add(
             UserOAuthIdentity(
                 user_id=user.id,
@@ -931,11 +1038,16 @@ def payment_status(db: Session = Depends(get_db), user: User = Depends(get_curre
 @app.post("/api/v1/payments/checkout/create-order")
 def checkout_create_order(payload: CheckoutCreateOrderRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     current_settings = get_settings()
+    if not current_settings.payments_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Online payments are disabled during private testing. Redeem a Gym Partner Pass or contact support.",
+        )
     plan = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == payload.plan_id).first()
     if not plan or plan.price_inr <= 0:
         raise HTTPException(status_code=400, detail="Select a paid Pro or Elite plan (₹99/mo or ₹1,099/yr)")
-    if current_settings.app_env in ("staging", "production") and not (current_settings.razorpay_key_id and current_settings.razorpay_key_secret):
-        raise HTTPException(status_code=503, detail="Live Razorpay credentials are required in staging and production")
+    if not (current_settings.razorpay_key_id and current_settings.razorpay_key_secret):
+        raise HTTPException(status_code=503, detail="Live Razorpay credentials are required when payments are enabled")
     order_payload = create_checkout_order(
         plan_id=plan.id,
         amount_inr=plan.price_inr,
@@ -960,6 +1072,16 @@ def checkout_create_order(payload: CheckoutCreateOrderRequest, db: Session = Dep
 @app.post("/api/v1/payments/checkout/verify")
 def checkout_verify(payload: CheckoutVerifyRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     current_settings = get_settings()
+    if not current_settings.payments_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Online payment verification is disabled during private testing.",
+        )
+    if not (current_settings.razorpay_key_id and current_settings.razorpay_key_secret):
+        raise HTTPException(status_code=503, detail="Live Razorpay credentials are required to verify payments")
+    if (payload.signature or "").strip() == "sandbox_sig":
+        raise HTTPException(status_code=400, detail="Sandbox payment signatures are not accepted")
+
     plan = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == payload.plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Plan not found")
@@ -976,18 +1098,15 @@ def checkout_verify(payload: CheckoutVerifyRequest, db: Session = Depends(get_db
     if order.status == "paid":
         raise HTTPException(status_code=409, detail="Payment order has already been verified")
 
-    if current_settings.app_env in ("staging", "production") and not current_settings.razorpay_key_secret:
-        raise HTTPException(status_code=503, detail="RAZORPAY_KEY_SECRET must be configured in staging and production")
+    if not verify_gateway_signature(
+        order_id=payload.order_id,
+        payment_id=payload.payment_id,
+        signature=payload.signature,
+        secret=current_settings.razorpay_key_secret,
+    ):
+        raise HTTPException(status_code=400, detail="Payment signature verification failed")
 
-    live_ready = bool(current_settings.razorpay_key_id and current_settings.razorpay_key_secret)
-    if current_settings.razorpay_key_secret:
-        if not verify_gateway_signature(
-            order_id=payload.order_id,
-            payment_id=payload.payment_id,
-            signature=payload.signature,
-            secret=current_settings.razorpay_key_secret,
-        ):
-            raise HTTPException(status_code=400, detail="Payment signature verification failed")
+    live_ready = True
 
     # Deactivate older mandates cleanly
     for old_m in db.query(PaymentMandate).filter(PaymentMandate.user_id == user.id, PaymentMandate.status == "active").all():
@@ -2279,6 +2398,78 @@ def admin_list_gym_deals(db: Session = Depends(get_db), _: User = Depends(requir
     }
 
 
+@app.post("/api/v1/admin/invitations", status_code=201)
+def admin_create_invitation(
+    payload: AdminCreateInvitationRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_platform_admin),
+):
+    invite, plaintext_code = create_beta_invitation(
+        db,
+        created_by_user_id=admin.id,
+        invited_email=payload.invited_email,
+        note=payload.note,
+        expires_in_days=payload.expires_in_days,
+    )
+    db.commit()
+    db.refresh(invite)
+    return {
+        "invitation": {
+            "id": invite.id,
+            "invite_code": plaintext_code,
+            "code_hint": invite.code_hint,
+            "invited_email": invite.invited_email,
+            "note": invite.note,
+            "status": invite.status,
+            "max_uses": invite.max_uses,
+            "uses_count": invite.uses_count,
+            "expires_at": invite.expires_at.isoformat(),
+            "created_at": invite.created_at.isoformat(),
+        }
+    }
+
+
+@app.get("/api/v1/admin/invitations")
+def admin_list_invitations(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_platform_admin),
+):
+    rows = db.query(BetaInvitation).order_by(BetaInvitation.created_at.desc()).limit(200).all()
+    now = dt.datetime.now(dt.timezone.utc)
+    out = []
+    for row in rows:
+        exp = _as_utc(row.expires_at)
+        effective_status = "expired" if (row.status == "active" and exp and exp <= now) else row.status
+        out.append({
+            "id": row.id,
+            "code_hint": row.code_hint,
+            "invited_email": row.invited_email,
+            "note": row.note,
+            "status": effective_status,
+            "max_uses": row.max_uses,
+            "uses_count": row.uses_count,
+            "used_by_user_id": row.used_by_user_id,
+            "expires_at": row.expires_at.isoformat(),
+            "used_at": row.used_at.isoformat() if row.used_at else None,
+            "created_at": row.created_at.isoformat(),
+        })
+    return {"invitations": out}
+
+
+@app.post("/api/v1/admin/invitations/{invite_id}/revoke")
+def admin_revoke_invitation(
+    invite_id: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_platform_admin),
+):
+    invite = db.query(BetaInvitation).filter(BetaInvitation.id == invite_id).first()
+    if not invite:
+        raise HTTPException(status_code=404, detail="Invitation not found")
+    invite.status = "revoked"
+    db.commit()
+    return {"id": invite.id, "status": invite.status}
+
+
 @app.post("/api/v1/admin/gym-deals", status_code=201)
 def admin_create_gym_deal(payload: GymDealCreateRequest, db: Session = Depends(get_db), _: User = Depends(require_platform_admin)):
     pcode = normalize_partner_code(payload.partner_code or payload.gym_name)
@@ -2301,6 +2492,7 @@ def admin_create_gym_deal(payload: GymDealCreateRequest, db: Session = Depends(g
         pro_annual_inr=settings.pro_annual_inr,
     )
     now = dt.datetime.now(dt.timezone.utc)
+    approved_payment_status = payload.payment_status if payload.payment_status in ("pending", "admin_approved", "paid_live") else "pending"
     gym = GymPartner(
         gym_name=payload.gym_name.strip(),
         partner_code=pcode,
@@ -2320,7 +2512,7 @@ def admin_create_gym_deal(payload: GymDealCreateRequest, db: Session = Depends(g
         offer_title=payload.offer_title.strip() or "Custom Bulk Gym Deal",
         custom_terms=payload.custom_terms.strip(),
         auto_debit_enabled=payload.auto_debit_enabled,
-        payment_status="pending",
+        payment_status=approved_payment_status,
         status=payload.status if payload.status in ("draft", "active", "paused") else "active",
         next_billing_at=next_debit_timestamp(pricing["billing_cycle"]),
         created_at=now,
@@ -2329,19 +2521,20 @@ def admin_create_gym_deal(payload: GymDealCreateRequest, db: Session = Depends(g
     db.add(gym)
     db.flush()
 
-    starter_code = f"{pcode}-DESK"
-    if db.query(GymMemberPass).filter(func.upper(GymMemberPass.pass_code) == starter_code).first():
+    starter_code: Optional[str] = None
+    if gym.payment_status in ALLOWED_GYM_PAYMENT_STATUSES:
         starter_code = generate_pass_code(pcode)
-    db.add(
-        GymMemberPass(
-            gym_id=gym.id,
-            pass_code=starter_code,
-            batch_label="Front Desk Welcome Pass",
-            max_uses=min(gym.seat_limit, 50),
-            uses_count=0,
-            status="active",
+        db.add(
+            GymMemberPass(
+                gym_id=gym.id,
+                pass_code=starter_code,
+                batch_label="Front Desk Welcome Pass",
+                max_uses=min(gym.seat_limit, 50),
+                uses_count=0,
+                status="active",
+                expires_at=now + dt.timedelta(days=30),
+            )
         )
-    )
     db.commit()
     db.refresh(gym)
     return {"deal": _serialize_gym_deal(db, gym), "starter_pass_code": starter_code}
@@ -2390,7 +2583,7 @@ def admin_update_gym_deal(gym_id: str, payload: GymDealUpdateRequest, db: Sessio
         gym.auto_debit_enabled = payload.auto_debit_enabled
     if payload.status in ("draft", "active", "paused"):
         gym.status = payload.status
-    if payload.payment_status in ("pending", "paid_sandbox", "paid_live"):
+    if payload.payment_status in ("pending", "admin_approved", "paid_live"):
         gym.payment_status = payload.payment_status
 
     pricing = compute_gym_deal_pricing(
@@ -2410,6 +2603,70 @@ def admin_update_gym_deal(gym_id: str, payload: GymDealUpdateRequest, db: Sessio
     db.commit()
     db.refresh(gym)
     return {"deal": _serialize_gym_deal(db, gym)}
+
+
+@app.post("/api/v1/admin/gym-deals/{gym_id}/passes", status_code=201)
+def admin_create_gym_pass(
+    gym_id: str,
+    payload: AdminCreateGymPassRequest,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_platform_admin),
+):
+    gym = db.query(GymPartner).filter(GymPartner.id == gym_id).first()
+    if not gym:
+        raise HTTPException(status_code=404, detail="Gym Partner deal not found")
+    if gym.status != "active" or gym.payment_status not in ALLOWED_GYM_PAYMENT_STATUSES:
+        raise HTTPException(status_code=400, detail="Gym Partner deal must be active and approved/paid before issuing passes")
+
+    now = dt.datetime.now(dt.timezone.utc)
+    if payload.custom_code and payload.custom_code.strip():
+        code = normalize_partner_code(payload.custom_code)
+        if db.query(GymMemberPass).filter(func.upper(GymMemberPass.pass_code) == code).first():
+            raise HTTPException(status_code=409, detail=f"Pass code '{code}' already exists")
+    else:
+        existing_codes = {r[0] for r in db.query(GymMemberPass.pass_code).all()}
+        code = generate_pass_code(gym.partner_code, existing_codes)
+
+    gp = GymMemberPass(
+        gym_id=gym.id,
+        pass_code=code,
+        batch_label=payload.batch_label.strip() or "Admin Issued Pass",
+        assigned_email=payload.assigned_email.strip().lower() if payload.assigned_email and payload.assigned_email.strip() else None,
+        max_uses=min(payload.max_uses, gym.seat_limit),
+        uses_count=0,
+        status="active",
+        expires_at=now + dt.timedelta(days=payload.expires_in_days),
+    )
+    db.add(gp)
+    db.commit()
+    db.refresh(gp)
+    return {
+        "pass": {
+            "id": gp.id,
+            "gym_id": gp.gym_id,
+            "pass_code": gp.pass_code,
+            "batch_label": gp.batch_label,
+            "assigned_email": gp.assigned_email,
+            "max_uses": gp.max_uses,
+            "uses_count": gp.uses_count,
+            "status": gp.status,
+            "expires_at": gp.expires_at.isoformat() if gp.expires_at else None,
+        }
+    }
+
+
+@app.post("/api/v1/admin/gym-passes/{pass_id}/revoke")
+def admin_revoke_gym_pass(
+    pass_id: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_platform_admin),
+):
+    gp = db.query(GymMemberPass).filter(GymMemberPass.id == pass_id).first()
+    if not gp:
+        raise HTTPException(status_code=404, detail="Gym pass not found")
+    gp.status = "revoked"
+    db.commit()
+    return {"id": gp.id, "pass_code": gp.pass_code, "status": gp.status}
 
 
 @app.delete("/api/v1/admin/gym-deals/{gym_id}")
@@ -2479,9 +2736,11 @@ def gym_owner_generate_passes(
     user: User = Depends(get_current_user),
 ):
     _, gym = _resolve_owner_gym(db, user, gym_id)
-    if gym.status != "active":
-        raise HTTPException(status_code=400, detail="Gym Partner deal must be active to issue passes")
+    if gym.status != "active" or gym.payment_status not in ALLOWED_GYM_PAYMENT_STATUSES:
+        raise HTTPException(status_code=403, detail="Gym Partner deal must be active and paid/approved before issuing passes")
 
+    now = dt.datetime.now(dt.timezone.utc)
+    expires_at = now + dt.timedelta(days=payload.expires_in_days)
     created = []
     if payload.custom_code and payload.custom_code.strip():
         code = normalize_partner_code(payload.custom_code)
@@ -2494,10 +2753,11 @@ def gym_owner_generate_passes(
             max_uses=min(payload.max_uses, gym.seat_limit),
             uses_count=0,
             status="active",
+            expires_at=expires_at,
         )
         db.add(gp)
         db.flush()
-        created.append({"id": gp.id, "pass_code": gp.pass_code, "max_uses": gp.max_uses, "batch_label": gp.batch_label})
+        created.append({"id": gp.id, "pass_code": gp.pass_code, "max_uses": gp.max_uses, "batch_label": gp.batch_label, "expires_at": expires_at.isoformat()})
     else:
         existing_codes = {r[0] for r in db.query(GymMemberPass.pass_code).all()}
         for _ in range(payload.quantity):
@@ -2509,10 +2769,11 @@ def gym_owner_generate_passes(
                 max_uses=min(payload.max_uses, gym.seat_limit),
                 uses_count=0,
                 status="active",
+                expires_at=expires_at,
             )
             db.add(gp)
             db.flush()
-            created.append({"id": gp.id, "pass_code": gp.pass_code, "max_uses": gp.max_uses, "batch_label": gp.batch_label})
+            created.append({"id": gp.id, "pass_code": gp.pass_code, "max_uses": gp.max_uses, "batch_label": gp.batch_label, "expires_at": expires_at.isoformat()})
 
     db.commit()
     return {"gym_id": gym.id, "created_passes": created}
@@ -2526,8 +2787,8 @@ def gym_owner_assign_member(
     user: User = Depends(get_current_user),
 ):
     _, gym = _resolve_owner_gym(db, user, gym_id)
-    if gym.status != "active":
-        raise HTTPException(status_code=400, detail="Gym Partner deal is not active")
+    if gym.status != "active" or gym.payment_status not in ALLOWED_GYM_PAYMENT_STATUSES:
+        raise HTTPException(status_code=403, detail="Gym Partner deal must be active and paid/approved before assigning members")
 
     email = payload.member_email.strip().lower()
     existing = (
@@ -2611,11 +2872,20 @@ def gym_owner_pay_bulk_deal(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    current_settings = get_settings()
+    if not current_settings.payments_enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="B2B online billing is disabled during private testing. Contact platform administration for manual deal approval.",
+        )
+    if not (current_settings.razorpay_key_id and current_settings.razorpay_key_secret):
+        raise HTTPException(status_code=503, detail="Live Razorpay credentials are required for B2B deal settlement")
+
     _, gym = _resolve_owner_gym(db, user, gym_id)
     if not payload.auto_debit_consent:
         raise HTTPException(status_code=400, detail="Auto-debit consent is required to settle Gym bulk deal")
 
-    live_ready = bool(settings.razorpay_key_id and settings.razorpay_key_secret)
+    live_ready = True
     pricing = compute_gym_deal_pricing(
         pricing_model=gym.pricing_model,
         seat_limit=gym.seat_limit,
@@ -2683,8 +2953,8 @@ def gym_member_status(db: Session = Depends(get_db), user: User = Depends(get_cu
 
 
 @app.post("/api/v1/gym/member/redeem")
-def gym_member_redeem_code(payload: GymRedeemCodeRequest, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    res = _claim_gym_pass_for_user(db, user=user, pass_code=payload.pass_code)
+def gym_member_redeem_code(payload: GymRedeemCodeRequest, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    res = _claim_gym_pass_for_user(db, user=user, pass_code=payload.pass_code, rate_key=_client_rate_key(request, user.id))
     db.commit()
     return res
 

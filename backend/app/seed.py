@@ -4,6 +4,7 @@ import datetime as dt
 
 from sqlalchemy.orm import Session
 
+from .config import get_settings
 from .engines.badges import ensure_badge_catalog
 from .engines.gym_deals import compute_gym_deal_pricing
 from .engines.physiology import MUSCLE_GROUPS, compute_bmr_tdee_and_macros
@@ -320,77 +321,78 @@ def seed_fithub_if_empty(db: Session) -> None:
         CommunityPost(user_id="demo-maya", author_name="Maya Verma", post_type="yoga", caption="14 days consistent on Sunrise Surya Yoga & Veg Nutrition!", metric_badge="14-Day Streak", kudos_count=15),
     ])
 
-    # 7. B2B / MSSP Gym Partner Custom Bulk Deals & Seeded Passes
-    calc_iron = compute_gym_deal_pricing(
-        pricing_model="flat_bundle",
-        seat_limit=100,
-        billing_cycle="monthly",
-        custom_deal_price_inr=4999,
-        custom_per_seat_inr=49.99,
-        discount_pct=0.0,
-    )
-    calc_zenith = compute_gym_deal_pricing(
-        pricing_model="per_seat",
-        seat_limit=250,
-        billing_cycle="monthly",
-        custom_deal_price_inr=10125,
-        custom_per_seat_inr=45.0,
-        discount_pct=10.0,
-    )
-    db.add_all([
-        GymPartner(
-            id="gym-ironpulse",
-            gym_name="IronPulse Fitness Mumbai",
-            partner_code="IRONPULSE",
-            city="Mumbai",
-            owner_user_id="demo-gym-owner",
-            owner_name="Vikram Nair",
-            owner_email="owner@ironpulse.gym",
-            owner_phone="+91-98200-11223",
+    # 7. B2B / MSSP Gym Partner Custom Bulk Deals & Seeded Passes (demo environments only)
+    if get_settings().is_demo_allowed:
+        calc_iron = compute_gym_deal_pricing(
             pricing_model="flat_bundle",
             seat_limit=100,
+            billing_cycle="monthly",
             custom_deal_price_inr=4999,
             custom_per_seat_inr=49.99,
             discount_pct=0.0,
-            final_deal_price_inr=calc_iron["final_deal_price_inr"],
-            billing_cycle="monthly",
-            included_tier="pro",
-            offer_title="Founding Gym Bulk Offer · ₹4,999/mo for 100 Pro Seats",
-            custom_terms="Custom flat bulk deal (₹49.99/seat vs ₹99 retail). Includes 3D Anatomy, Diet Builder & Member Passes.",
-            auto_debit_enabled=True,
-            payment_status="paid_sandbox",
-            status="active",
-            next_billing_at=now + dt.timedelta(days=30),
-        ),
-        GymPartner(
-            id="gym-zenith",
-            gym_name="Zenith Strength Studio Bengaluru",
-            partner_code="ZENITHBLR",
-            city="Bengaluru",
-            owner_user_id=None,
-            owner_name="Meera Deshmukh",
-            owner_email="owner@zenithfit.in",
-            owner_phone="+91-98450-33445",
+        )
+        calc_zenith = compute_gym_deal_pricing(
             pricing_model="per_seat",
             seat_limit=250,
-            custom_deal_price_inr=calc_zenith["final_deal_price_inr"],
+            billing_cycle="monthly",
+            custom_deal_price_inr=10125,
             custom_per_seat_inr=45.0,
             discount_pct=10.0,
-            final_deal_price_inr=calc_zenith["final_deal_price_inr"],
-            billing_cycle="monthly",
-            included_tier="pro",
-            offer_title="Per-Seat Custom Deal · ₹45/member - 10% Partner Discount",
-            custom_terms="250 bulk Pro licenses billed monthly at ₹10,125 total net deal.",
-            auto_debit_enabled=True,
-            payment_status="pending",
-            status="active",
-            next_billing_at=now + dt.timedelta(days=30),
-        ),
-    ])
-    db.flush()
-    db.add_all([
-        GymMemberPass(id="gp-iron-vip", gym_id="gym-ironpulse", pass_code="IRON-VIP01", batch_label="VIP Single Member Pass", max_uses=1, uses_count=0, status="active"),
-        GymMemberPass(id="gp-iron-desk", gym_id="gym-ironpulse", pass_code="IRONPULSE-DESK", batch_label="Reception Front Desk Pass (50 uses)", max_uses=50, uses_count=0, status="active"),
-        GymMemberPass(id="gp-zenith-launch", gym_id="gym-zenith", pass_code="ZENITH-PRO100", batch_label="Launch Member Pass (50 uses)", max_uses=50, uses_count=0, status="active"),
-    ])
+        )
+        db.add_all([
+            GymPartner(
+                id="gym-ironpulse",
+                gym_name="IronPulse Fitness Mumbai",
+                partner_code="IRONPULSE",
+                city="Mumbai",
+                owner_user_id="demo-gym-owner",
+                owner_name="Vikram Nair",
+                owner_email="owner@ironpulse.gym",
+                owner_phone="+91-98200-11223",
+                pricing_model="flat_bundle",
+                seat_limit=100,
+                custom_deal_price_inr=4999,
+                custom_per_seat_inr=49.99,
+                discount_pct=0.0,
+                final_deal_price_inr=calc_iron["final_deal_price_inr"],
+                billing_cycle="monthly",
+                included_tier="pro",
+                offer_title="Founding Gym Bulk Offer · ₹4,999/mo for 100 Pro Seats",
+                custom_terms="Custom flat bulk deal (₹49.99/seat vs ₹99 retail). Includes 3D Anatomy, Diet Builder & Member Passes.",
+                auto_debit_enabled=True,
+                payment_status="admin_approved",
+                status="active",
+                next_billing_at=now + dt.timedelta(days=30),
+            ),
+            GymPartner(
+                id="gym-zenith",
+                gym_name="Zenith Strength Studio Bengaluru",
+                partner_code="ZENITHBLR",
+                city="Bengaluru",
+                owner_user_id=None,
+                owner_name="Meera Deshmukh",
+                owner_email="owner@zenithfit.in",
+                owner_phone="+91-98450-33445",
+                pricing_model="per_seat",
+                seat_limit=250,
+                custom_deal_price_inr=calc_zenith["final_deal_price_inr"],
+                custom_per_seat_inr=45.0,
+                discount_pct=10.0,
+                final_deal_price_inr=calc_zenith["final_deal_price_inr"],
+                billing_cycle="monthly",
+                included_tier="pro",
+                offer_title="Per-Seat Custom Deal · ₹45/member - 10% Partner Discount",
+                custom_terms="250 bulk Pro licenses billed monthly at ₹10,125 total net deal.",
+                auto_debit_enabled=True,
+                payment_status="pending",
+                status="active",
+                next_billing_at=now + dt.timedelta(days=30),
+            ),
+        ])
+        db.flush()
+        db.add_all([
+            GymMemberPass(id="gp-iron-vip", gym_id="gym-ironpulse", pass_code="IRON-VIP01", batch_label="VIP Single Member Pass", max_uses=1, uses_count=0, status="active", expires_at=now + dt.timedelta(days=30)),
+            GymMemberPass(id="gp-iron-desk", gym_id="gym-ironpulse", pass_code="IRONPULSE-DESK", batch_label="Reception Front Desk Pass (50 uses)", max_uses=50, uses_count=0, status="active", expires_at=now + dt.timedelta(days=30)),
+            GymMemberPass(id="gp-zenith-launch", gym_id="gym-zenith", pass_code="ZENITH-PRO100", batch_label="Launch Member Pass (50 uses)", max_uses=50, uses_count=0, status="active", expires_at=now + dt.timedelta(days=30)),
+        ])
     db.commit()
