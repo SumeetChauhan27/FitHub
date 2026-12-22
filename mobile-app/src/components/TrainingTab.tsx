@@ -10,6 +10,7 @@ import {
   findPersonalRecordLabel,
 } from "../utils/exerciseGuidance";
 import { TrainingCategoryCard } from "./TrainingCategoryCard";
+import { FadeSlideIn, PressableScale } from "./MotionPrimitives";
 
 type AdaptMode = "standard" | "express_15m" | "no_equipment" | "low_energy";
 
@@ -102,6 +103,7 @@ export const TrainingTab: React.FC<Props> = ({
   return (
     <View style={styles.container}>
       {/* A. COMPACT TRAINING HEADER */}
+      <FadeSlideIn delayMs={0}>
       <View style={styles.surfaceCard}>
         <View style={styles.headerTopRow}>
           <View style={styles.headerTitleGroup}>
@@ -178,9 +180,11 @@ export const TrainingTab: React.FC<Props> = ({
           </View>
         )}
       </View>
+      </FadeSlideIn>
 
       {/* B. REDESIGNED MY WEEKLY PLAN SECTION */}
       {activeWeightPlan && (
+        <FadeSlideIn delayMs={40}>
         <View style={styles.surfaceCard}>
           <View style={styles.planHeaderRow}>
             <View style={{ flex: 1, gap: 3 }}>
@@ -419,15 +423,15 @@ export const TrainingTab: React.FC<Props> = ({
 
                   {curSess.status === "pending" && (
                     <View style={styles.planActionsBlock}>
-                      <TouchableOpacity
+                      <PressableScale
                         style={[styles.primaryCta, busyAction && styles.disabledOpacity]}
                         onPress={() => onStartGuidedWorkout(curSess)}
                         disabled={busyAction}
                       >
                         <Text style={styles.primaryCtaText}>▶ Start Guided Workout</Text>
-                      </TouchableOpacity>
+                      </PressableScale>
                       <View style={styles.secondaryActionsRow}>
-                        <TouchableOpacity
+                        <PressableScale
                           style={[styles.completeCtaCompact, { flex: 1 }]}
                           onPress={onOpenFeedbackModal}
                           disabled={busyAction}
@@ -435,7 +439,7 @@ export const TrainingTab: React.FC<Props> = ({
                           <Text style={styles.completeCtaCompactText}>
                             ✓ Log Workout & Feedback
                           </Text>
-                        </TouchableOpacity>
+                        </PressableScale>
                         <TouchableOpacity
                           style={styles.skipDayBtn}
                           onPress={() => onSkipPlanSession(curSess.id)}
@@ -451,9 +455,11 @@ export const TrainingTab: React.FC<Props> = ({
             </View>
           )}
         </View>
+        </FadeSlideIn>
       )}
 
       {/* D, E & F. QUICK SESSION ADAPTATION + ACTIVE WORKOUT PREVIEW */}
+      <FadeSlideIn delayMs={80}>
       <View style={styles.surfaceCard}>
         <View style={styles.adaptSectionHeader}>
           <Text style={TYPOGRAPHY.microLabel}>SESSION ADAPTATION</Text>
@@ -592,6 +598,7 @@ export const TrainingTab: React.FC<Props> = ({
           <Text style={styles.completeCtaPrimaryText}>✓ Log Workout & Feedback</Text>
         </TouchableOpacity>
       </View>
+      </FadeSlideIn>
     </View>
   );
 };
@@ -601,10 +608,10 @@ const styles = StyleSheet.create({
     gap: SPACING.md + 2,
   },
   surfaceCard: {
-    backgroundColor: COLORS.card,
+    backgroundColor: COLORS.glassSurface,
     borderRadius: RADII.lg,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.glassBorder,
     padding: SPACING.lg,
     gap: SPACING.md,
   },

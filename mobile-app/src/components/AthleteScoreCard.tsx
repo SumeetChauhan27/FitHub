@@ -1,6 +1,7 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { COLORS } from "../theme/tokens";
+import { COLORS, RADII, SPACING, TYPOGRAPHY } from "../theme/tokens";
+import { GlassPanel } from "./DesignSystem";
 
 export interface AthleteScorePillar {
   id: string;
@@ -48,31 +49,38 @@ export const AthleteScoreCard: React.FC<AthleteScoreCardProps> = ({
   const digest = data.weekly_digest;
 
   return (
-    <View style={styles.card}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-        <View style={{ flex: 1 }}>
+    <GlassPanel ambientGlow highlighted>
+      <View style={styles.topRow}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={TYPOGRAPHY.microLabel}>ATHLETE RATING</Text>
           <Text style={styles.title}>{titleLabel}</Text>
-          <Text style={styles.muted}>
+          <Text style={[TYPOGRAPHY.meta, TYPOGRAPHY.numericStat]}>
             Level {data.athlete_level} · {data.athlete_tier} · {data.xp_to_next_level} XP to next level
           </Text>
         </View>
         <View style={styles.scoreBadge}>
-          <Text style={styles.scoreNum}>{data.athlete_score}</Text>
+          <Text style={[styles.scoreNum, TYPOGRAPHY.numericStat]}>{data.athlete_score}</Text>
           <Text style={styles.scoreDenom}>/100</Text>
         </View>
       </View>
 
       {/* 5 Rolling 90-Day Pillars */}
-      <View style={{ gap: 7, marginTop: 10 }}>
+      <View style={styles.pillarsWrap}>
         {(data.pillars || []).map((pillar) => {
           const pct = Math.max(0, Math.min(100, Number(pillar.score || 0)));
           const barColor =
-            pct >= 75 ? COLORS.emerald : pct >= 45 ? COLORS.primary : pct > 0 ? COLORS.amber : COLORS.border;
+            pct >= 75
+              ? COLORS.emerald
+              : pct >= 45
+              ? COLORS.primary
+              : pct > 0
+              ? COLORS.amber
+              : COLORS.border;
           return (
-            <View key={pillar.id} style={{ gap: 3 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={{ color: COLORS.text, fontSize: 12, fontWeight: "700" }}>{pillar.label}</Text>
-                <Text style={styles.pillarVal}>{pct}</Text>
+            <View key={pillar.id} style={styles.pillarRow}>
+              <View style={styles.pillarTop}>
+                <Text style={styles.pillarLabel}>{pillar.label}</Text>
+                <Text style={[styles.pillarVal, TYPOGRAPHY.numericStat]}>{pct}</Text>
               </View>
               <View style={styles.track}>
                 <View style={[styles.fill, { width: `${pct}%`, backgroundColor: barColor }]} />
@@ -85,69 +93,72 @@ export const AthleteScoreCard: React.FC<AthleteScoreCardProps> = ({
       {/* 7-Day Weekly Training Digest */}
       {digest && (
         <View style={styles.digestBox}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 12 }}>{digestTitleLabel}</Text>
-            <Text style={styles.muted}>
-              {digest.workouts_completed_7d}/{digest.weekly_target_days} days ({digest.weekly_adherence_pct}%)
+          <View style={styles.digestHeader}>
+            <Text style={styles.digestTitle}>{digestTitleLabel}</Text>
+            <Text style={[TYPOGRAPHY.meta, TYPOGRAPHY.numericStat]}>
+              {digest.workouts_completed_7d}/{digest.weekly_target_days} days (
+              {digest.weekly_adherence_pct}%)
             </Text>
           </View>
-          <Text style={{ color: COLORS.text, fontSize: 12, marginTop: 4 }}>{digest.headline}</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+          <Text style={styles.digestHeadline}>{digest.headline}</Text>
+          <View style={styles.statsGrid}>
             <View style={styles.statChip}>
               <Text style={styles.statLabel}>Minutes</Text>
-              <Text style={styles.statValue}>{digest.minutes_trained_7d}</Text>
+              <Text style={[styles.statValue, TYPOGRAPHY.numericStat]}>
+                {digest.minutes_trained_7d}
+              </Text>
             </View>
             <View style={styles.statChip}>
               <Text style={styles.statLabel}>Volume</Text>
-              <Text style={styles.statValue}>{Math.round(digest.total_volume_kg_7d)} kg</Text>
+              <Text style={[styles.statValue, TYPOGRAPHY.numericStat]}>
+                {Math.round(digest.total_volume_kg_7d)} kg
+              </Text>
             </View>
             <View style={styles.statChip}>
               <Text style={styles.statLabel}>PRs</Text>
-              <Text style={styles.statValue}>{digest.prs_earned_7d}</Text>
+              <Text style={[styles.statValue, TYPOGRAPHY.numericStat]}>
+                {digest.prs_earned_7d}
+              </Text>
             </View>
             <View style={styles.statChip}>
               <Text style={styles.statLabel}>Meals</Text>
-              <Text style={styles.statValue}>{digest.meals_logged_7d}</Text>
+              <Text style={[styles.statValue, TYPOGRAPHY.numericStat]}>
+                {digest.meals_logged_7d}
+              </Text>
             </View>
           </View>
         </View>
       )}
-    </View>
+    </GlassPanel>
   );
 };
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: COLORS.card,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 16,
+  topRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: SPACING.sm + 2,
   },
   title: {
     color: COLORS.text,
     fontSize: 16,
     fontWeight: "800",
   },
-  muted: {
-    color: COLORS.muted,
-    fontSize: 12,
-  },
   scoreBadge: {
     flexDirection: "row",
     alignItems: "baseline",
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-    backgroundColor: COLORS.surface,
+    paddingVertical: 7,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
-    borderColor: COLORS.primary,
+    borderColor: COLORS.heroBorder,
   },
   scoreNum: {
-    color: COLORS.primary,
+    color: COLORS.sky,
     fontSize: 22,
     fontWeight: "900",
-    fontVariant: ["tabular-nums"],
   },
   scoreDenom: {
     color: COLORS.muted,
@@ -155,38 +166,75 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     marginLeft: 2,
   },
+  pillarsWrap: {
+    gap: 8,
+  },
+  pillarRow: {
+    gap: 4,
+  },
+  pillarTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  pillarLabel: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: "600",
+  },
   pillarVal: {
-    color: COLORS.muted,
+    color: COLORS.text,
     fontSize: 12,
     fontWeight: "800",
-    fontVariant: ["tabular-nums"],
   },
   track: {
-    height: 6,
-    borderRadius: 999,
+    height: 5,
+    borderRadius: RADII.pill,
     backgroundColor: COLORS.surface,
     overflow: "hidden",
   },
   fill: {
     height: "100%",
-    borderRadius: 999,
+    borderRadius: RADII.pill,
   },
   digestBox: {
-    marginTop: 12,
-    padding: 12,
-    borderRadius: 12,
+    padding: SPACING.md,
+    borderRadius: RADII.md,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.glassBorder,
+    gap: 6,
+  },
+  digestHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  digestTitle: {
+    color: COLORS.emerald,
+    fontWeight: "800",
+    fontSize: 12,
+  },
+  digestHeadline: {
+    color: COLORS.text,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  statsGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 2,
   },
   statChip: {
-    minWidth: 68,
-    paddingVertical: 5,
+    flex: 1,
+    minWidth: 64,
+    paddingVertical: 6,
     paddingHorizontal: 8,
-    borderRadius: 8,
+    borderRadius: RADII.xs + 2,
     backgroundColor: COLORS.card,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.glassBorder,
   },
   statLabel: {
     color: COLORS.muted,
@@ -198,6 +246,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
     marginTop: 1,
-    fontVariant: ["tabular-nums"],
   },
 });

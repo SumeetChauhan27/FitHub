@@ -4,6 +4,12 @@ export const COLORS = {
   surface: "#121A23",
   card: "#17212C",
   cardElevated: "#1F2B38",
+  glassSurface: "rgba(21, 30, 41, 0.88)",
+  glassElevated: "rgba(30, 42, 56, 0.78)",
+  glassBorder: "rgba(148, 163, 184, 0.16)",
+  heroBorder: "rgba(10, 132, 255, 0.30)",
+  blueGlow: "rgba(10, 132, 255, 0.24)",
+  violetGlow: "rgba(139, 92, 246, 0.20)",
   border: "#263445",
   divider: "rgba(148, 163, 184, 0.14)",
 

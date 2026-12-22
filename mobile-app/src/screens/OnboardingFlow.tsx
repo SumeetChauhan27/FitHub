@@ -10,7 +10,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle, Path, Polygon, Rect } from "react-native-svg";
+import Svg, { Circle, Defs, Path, Polygon, RadialGradient, Rect, Stop } from "react-native-svg";
 import { COLORS } from "../theme/tokens";
 import { COUNTRIES, formatCountryDisplay } from "../data/countries";
 import {
@@ -478,6 +478,17 @@ export const OnboardingFlow: React.FC<Props> = ({
       <View style={styles.root}>
         <View style={[styles.heroBox, { paddingTop: topInset }]}>
           <View style={styles.heroGraphic}>
+            <View style={StyleSheet.absoluteFill} pointerEvents="none">
+              <Svg width="100%" height={180} preserveAspectRatio="none" viewBox="0 0 360 180">
+                <Defs>
+                  <RadialGradient id="obWelcomeGlow" cx="76%" cy="22%" r="72%">
+                    <Stop offset="0%" stopColor={slide.accent} stopOpacity="0.28" />
+                    <Stop offset="100%" stopColor={COLORS.surface} stopOpacity="0" />
+                  </RadialGradient>
+                </Defs>
+                <Rect x="0" y="0" width="360" height="180" fill="url(#obWelcomeGlow)" />
+              </Svg>
+            </View>
             <Text style={styles.heroBrand}>FITHUB</Text>
             <Text style={styles.heroTag}>{slide.badge}</Text>
             <Svg width="100%" height={110} viewBox="0 0 360 110" preserveAspectRatio="none">
@@ -1311,31 +1322,31 @@ const styles = StyleSheet.create({
   stepTitle: { color: COLORS.text, fontSize: 24, fontWeight: "800", lineHeight: 30 },
   bodyCopy: { color: COLORS.muted, fontSize: 14, lineHeight: 20 },
   muted: { color: COLORS.muted, fontSize: 12 },
-  card: { backgroundColor: COLORS.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: COLORS.border },
-  infoBox: { backgroundColor: COLORS.primarySoft, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: "rgba(10, 132, 255, 0.3)" },
+  card: { backgroundColor: COLORS.glassSurface, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: COLORS.glassBorder },
+  infoBox: { backgroundColor: COLORS.primarySoft, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: COLORS.heroBorder },
   infoText: { color: COLORS.text, fontSize: 13, lineHeight: 19 },
-  roadmapIcon: { width: 40, height: 40, borderRadius: 10, backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, alignItems: "center", justifyContent: "center" },
-  selectCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: COLORS.card, borderRadius: 12, padding: 16, minHeight: 62, borderWidth: 1.5, borderColor: COLORS.border },
+  roadmapIcon: { width: 40, height: 40, borderRadius: 10, backgroundColor: COLORS.glassSurface, borderWidth: 1, borderColor: COLORS.glassBorder, alignItems: "center", justifyContent: "center" },
+  selectCard: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: COLORS.glassSurface, borderRadius: 14, padding: 16, minHeight: 62, borderWidth: 1.5, borderColor: COLORS.glassBorder },
   selectCardActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primarySoft },
   selectCardText: { color: COLORS.text, fontSize: 16, fontWeight: "700", flex: 1 },
-  bodyTypeCard: { backgroundColor: COLORS.card, borderRadius: 14, padding: 16, borderWidth: 1.5, borderColor: COLORS.border },
-  numericHighlightInput: { flex: 1, minHeight: 56, borderRadius: 12, borderWidth: 2, borderColor: COLORS.amber, backgroundColor: COLORS.surface, color: COLORS.text, fontSize: 22, fontWeight: "800", textAlign: "center", paddingHorizontal: 14 },
+  bodyTypeCard: { backgroundColor: COLORS.glassSurface, borderRadius: 14, padding: 16, borderWidth: 1.5, borderColor: COLORS.glassBorder },
+  numericHighlightInput: { flex: 1, minHeight: 56, borderRadius: 14, borderWidth: 1.5, borderColor: COLORS.primary, backgroundColor: COLORS.surface, color: COLORS.text, fontSize: 22, fontWeight: "800", textAlign: "center", paddingHorizontal: 14, fontVariant: ["tabular-nums"] },
   unitToggle: { flexDirection: "row", borderRadius: 10, overflow: "hidden", borderWidth: 1, borderColor: COLORS.border },
   unitBtn: { paddingHorizontal: 14, paddingVertical: 14, backgroundColor: COLORS.surface },
   unitBtnActive: { backgroundColor: COLORS.primary },
-  pickerBtn: { flex: 1, minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border, borderRadius: 12, paddingHorizontal: 16 },
-  storyCard: { width: 280, backgroundColor: COLORS.card, borderRadius: 16, padding: 18, borderWidth: 1, borderColor: COLORS.border },
-  muscleTile: { width: "48%", backgroundColor: COLORS.card, borderRadius: 12, padding: 16, borderWidth: 1.5, borderColor: COLORS.border },
+  pickerBtn: { flex: 1, minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: COLORS.glassSurface, borderWidth: 1, borderColor: COLORS.glassBorder, borderRadius: 14, paddingHorizontal: 16 },
+  storyCard: { width: 280, backgroundColor: COLORS.glassSurface, borderRadius: 16, padding: 18, borderWidth: 1, borderColor: COLORS.glassBorder },
+  muscleTile: { width: "48%", backgroundColor: COLORS.glassSurface, borderRadius: 12, padding: 16, borderWidth: 1.5, borderColor: COLORS.glassBorder },
   levelSegment: { flex: 1, minHeight: 42, borderRadius: 10, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
-  miniChip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.border },
+  miniChip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: COLORS.glassSurface, borderWidth: 1, borderColor: COLORS.glassBorder },
   miniChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  journeyCard: { width: 300, backgroundColor: COLORS.card, borderRadius: 18, padding: 18, borderWidth: 2, borderColor: COLORS.border },
+  journeyCard: { width: 300, backgroundColor: COLORS.glassSurface, borderRadius: 18, padding: 18, borderWidth: 2, borderColor: COLORS.glassBorder },
   journeyCardActive: { borderColor: COLORS.primary },
   journeyBanner: { backgroundColor: COLORS.surface, borderRadius: 12, padding: 14 },
   tagChip: { backgroundColor: COLORS.surface, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, borderWidth: 1, borderColor: COLORS.border },
   showMoreBtn: { alignSelf: "center", marginTop: 14, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 18, paddingVertical: 8 },
-  textInput: { minHeight: 50, backgroundColor: COLORS.card, borderRadius: 12, paddingHorizontal: 14, color: COLORS.text, borderWidth: 1, borderColor: COLORS.border, fontSize: 15 },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.75)", justifyContent: "flex-end" },
-  modalSheet: { backgroundColor: COLORS.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, borderTopWidth: 1, borderColor: COLORS.border },
-  pickerRow: { paddingVertical: 14, paddingHorizontal: 14, borderRadius: 10, marginBottom: 6, backgroundColor: COLORS.card },
+  textInput: { minHeight: 50, backgroundColor: COLORS.surface, borderRadius: 12, paddingHorizontal: 14, color: COLORS.text, borderWidth: 1, borderColor: COLORS.glassBorder, fontSize: 15 },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.78)", justifyContent: "flex-end" },
+  modalSheet: { backgroundColor: COLORS.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, borderTopWidth: 1, borderColor: COLORS.glassBorder },
+  pickerRow: { paddingVertical: 14, paddingHorizontal: 14, borderRadius: 10, marginBottom: 6, backgroundColor: COLORS.glassSurface },
 });

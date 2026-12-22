@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { COLORS } from "../theme/tokens";
+import { COLORS, RADII, SPACING, TYPOGRAPHY } from "../theme/tokens";
 import {
   CalendarDayVisualState,
   PlannedSessionSummary,
@@ -36,26 +36,68 @@ export function WeeklyCalendarStrip({
 }: Props) {
   if (!sessions || sessions.length === 0) return null;
 
+  const progressPct = Math.min(
+    100,
+    Math.round((completedDays / Math.max(1, plannedDays)) * 100)
+  );
+  const perfectAchieved = completedDays >= plannedDays && plannedDays > 0;
+
   return (
     <View style={styles.card}>
       <View style={styles.topRow}>
-        <View style={styles.statBadge}>
-          <Text style={styles.statLabel}>STREAK</Text>
-          <Text style={styles.statVal}>{streakDays}d</Text>
+        <View style={styles.leftMeta}>
+          <Text style={TYPOGRAPHY.microLabel}>WEEKLY CONSISTENCY</Text>
+          <View style={styles.streakRow}>
+            <Text style={[styles.statVal, TYPOGRAPHY.numericStat]}>
+              🔥 {streakDays}d streak
+            </Text>
+          </View>
         </View>
-        <View style={[styles.statBadge, { alignItems: "flex-end" }]}>
-          <Text style={styles.statLabel}>PERFECT WEEK</Text>
-          <Text style={[styles.statVal, { color: completedDays >= plannedDays && plannedDays > 0 ? COLORS.emerald : COLORS.text }]}>
+
+        <View style={styles.rightMeta}>
+          <View style={[styles.perfectBadge, perfectAchieved && styles.perfectBadgeDone]}>
+            <Text
+              style={[
+                styles.perfectLabel,
+                perfectAchieved && { color: COLORS.emerald },
+              ]}
+            >
+              PERFECT WEEK
+            </Text>
+          </View>
+          <Text
+            style={[
+              styles.workoutCountVal,
+              TYPOGRAPHY.numericStat,
+              perfectAchieved && { color: COLORS.emerald },
+            ]}
+          >
             {completedDays} / {plannedDays} workouts
           </Text>
         </View>
+      </View>
+
+      <View style={styles.progressTrack}>
+        <View
+          style={[
+            styles.progressFill,
+            {
+              width: `${progressPct}%`,
+              backgroundColor: perfectAchieved ? COLORS.emerald : COLORS.primary,
+            },
+          ]}
+        />
       </View>
 
       <View style={styles.daysRow}>
         {sessions.map((s) => {
           const state = deriveWeeklyCalendarDayState(s, nextSessionId);
           const isSelected = selectedDayIdx === s.day_index;
-          const isCircle = state === "today_planned" || state === "future_planned" || state === "rest";
+          const isToday = state === "today_planned";
+          const isDone = state === "completed";
+          const isRest = state === "rest";
+          const isMissed = state === "missed";
+
           return (
             <TouchableOpacity
               key={s.id}
@@ -63,35 +105,47 @@ export function WeeklyCalendarStrip({
               onPress={() => onSelectDay?.(s.day_index)}
               accessibilityRole="button"
               accessibilityLabel={`${s.day_label}, ${STATE_LABEL[state]}`}
-              style={[styles.dayCol, isSelected && styles.dayColSelected]}
+              style={[
+                styles.dayCol,
+                isToday && styles.dayColToday,
+                isSelected && !isToday && styles.dayColSelected,
+              ]}
             >
-              <Text style={styles.dayText}>{s.day_label.replace("Day ", "D")}</Text>
+              <Text
+                style={[
+                  styles.dayText,
+                  isToday && { color: COLORS.primary, fontWeight: "800" },
+                  isDone && { color: COLORS.emerald },
+                ]}
+              >
+                {s.day_label.replace("Day ", "D")}
+              </Text>
+
               <View
                 style={[
                   styles.marker,
-                  isCircle ? styles.markerCircle : styles.markerSquare,
-                  state === "completed" && styles.markerCompleted,
-                  state === "today_planned" && styles.markerToday,
+                  isDone && styles.markerCompleted,
+                  isToday && styles.markerToday,
                   state === "future_planned" && styles.markerFuture,
-                  state === "rest" && styles.markerRest,
-                  state === "missed" && styles.markerMissed,
+                  isRest && styles.markerRest,
+                  isMissed && styles.markerMissed,
                 ]}
               >
                 <Text
                   style={[
                     styles.markerGlyph,
-                    state === "completed" && { color: "#032219" },
-                    state === "today_planned" && { color: "#FFFFFF" },
-                    state === "rest" && { color: COLORS.muted },
+                    isDone && { color: "#032219" },
+                    isToday && { color: "#FFFFFF" },
+                    isRest && { color: COLORS.muted },
                   ]}
                 >
-                  {state === "completed"
+                  {isDone
                     ? "✓"
-                    : state === "today_planned"
+                    : isToday
                     ? "●"
-                    : state === "missed"
+                    : isMissed
                     ? "–"
-                    : state === "rest"
+                    : isRest
                     ? "·"
                     : ""}
                 </Text>
@@ -102,7 +156,9 @@ export function WeeklyCalendarStrip({
       </View>
 
       <View style={styles.legendRow}>
-        <Text style={styles.legendText}>● Today   ■ Done   ○ Planned   · Rest   – Skipped</Text>
+        <Text style={styles.legendText}>
+          ● Today · ✓ Done · ○ Planned · · Rest · – Skipped
+        </Text>
       </View>
     </View>
   );
@@ -110,47 +166,90 @@ export function WeeklyCalendarStrip({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.card,
+    backgroundColor: COLORS.glassSurface,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 16,
-    padding: 12,
-    gap: 10,
+    borderColor: COLORS.glassBorder,
+    borderRadius: RADII.lg,
+    padding: SPACING.lg,
+    gap: SPACING.sm + 2,
   },
   topRow: {
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  leftMeta: {
+    gap: 3,
+  },
+  streakRow: {
+    flexDirection: "row",
     alignItems: "center",
+    gap: 6,
   },
-  statBadge: {
-    gap: 1,
+  rightMeta: {
+    alignItems: "flex-end",
+    gap: 3,
   },
-  statLabel: {
+  perfectBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.glassBorder,
+  },
+  perfectBadgeDone: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderColor: "rgba(16, 185, 129, 0.35)",
+  },
+  perfectLabel: {
     color: COLORS.muted,
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: "800",
     letterSpacing: 0.7,
   },
   statVal: {
     color: COLORS.text,
     fontSize: 14,
-    fontWeight: "800",
-    fontVariant: ["tabular-nums"],
+    fontWeight: "700",
+  },
+  workoutCountVal: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  progressTrack: {
+    height: 3.5,
+    borderRadius: RADII.pill,
+    backgroundColor: "rgba(148, 163, 184, 0.14)",
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: 3.5,
+    borderRadius: RADII.pill,
   },
   daysRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     gap: 4,
+    marginTop: 2,
   },
   dayCol: {
     flex: 1,
     alignItems: "center",
     paddingVertical: 6,
-    borderRadius: 10,
+    minHeight: 54,
+    borderRadius: RADII.sm + 2,
     gap: 5,
+    justifyContent: "center",
+  },
+  dayColToday: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: "rgba(10, 132, 255, 0.35)",
   },
   dayColSelected: {
-    backgroundColor: "rgba(10, 132, 255, 0.14)",
+    backgroundColor: "rgba(148, 163, 184, 0.10)",
   },
   dayText: {
     color: COLORS.muted,
@@ -159,38 +258,36 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   marker: {
-    width: 28,
-    height: 28,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
   },
-  markerCircle: {
-    borderRadius: 14,
-  },
-  markerSquare: {
-    borderRadius: 7,
-  },
   markerCompleted: {
     backgroundColor: COLORS.emerald,
     borderColor: COLORS.emerald,
+    borderRadius: 8,
   },
   markerToday: {
     backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
+    borderColor: "rgba(56, 189, 248, 0.7)",
   },
   markerFuture: {
     backgroundColor: "transparent",
-    borderColor: COLORS.muted,
+    borderColor: COLORS.border,
   },
   markerRest: {
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
+    borderStyle: "dashed",
   },
   markerMissed: {
     backgroundColor: COLORS.surface,
     borderColor: COLORS.border,
-    opacity: 0.65,
+    borderRadius: 8,
+    opacity: 0.7,
   },
   markerGlyph: {
     fontSize: 12,
@@ -199,7 +296,7 @@ const styles = StyleSheet.create({
   },
   legendRow: {
     borderTopWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.divider,
     paddingTop: 6,
     alignItems: "center",
   },

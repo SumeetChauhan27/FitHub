@@ -12,34 +12,36 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { COLORS } from "../theme/tokens";
+import Svg, { Circle, Defs, Path, RadialGradient, Rect, Stop } from "react-native-svg";
+import { COLORS, RADII } from "../theme/tokens";
 import { ApiError, apiRequest, getStoredToken, setStoredToken } from "../services/api";
 import {
   AppLanguage,
   APP_LANGUAGE_STORAGE_KEY,
-  HOUSEHOLD_PORTION_PRESETS,
   isSupportedLanguage,
   LANGUAGE_OPTIONS,
   translateText,
 } from "../data/i18n";
-import { MuscleRecoverySvg } from "../components/MuscleRecoverySvg";
-import { CalorieMacroRingSvg } from "../components/CalorieMacroRingSvg";
 import { SearchableSelectModal, SelectOptionItem } from "../components/SearchableSelectModal";
 import { SocialAuthButtons, OAuthClientPayload } from "../components/SocialAuthButtons";
+import { TodayTab } from "../components/TodayTab";
 import { TrainingTab } from "../components/TrainingTab";
+import { DietTab } from "../components/DietTab";
+import { CoachTab } from "../components/CoachTab";
+import { ProfileTab } from "../components/ProfileTab";
+import { GlassPanel, LoadingSkeleton } from "../components/DesignSystem";
+import { PressableScale } from "../components/MotionPrimitives";
 import {
   WeightTrainingSettingsModal,
   WeightTrainingSettingsValues,
 } from "../components/WeightTrainingSettingsModal";
-import { WeeklyCalendarStrip } from "../components/WeeklyCalendarStrip";
 import { ActiveWorkoutModal } from "../components/ActiveWorkoutModal";
-import { AthleteScoreCard } from "../components/AthleteScoreCard";
 import { OnboardingFlow } from "./OnboardingFlow";
 import {
   DEFAULT_SESSION_DURATION_MIN,
   DEFAULT_WEIGHT_EQUIPMENT,
 } from "../data/weightTrainingSettings";
-import { COUNTRIES, formatCountryDisplay } from "../data/countries";
+import { COUNTRIES } from "../data/countries";
 import {
   DIET_OPTIONS,
   DIET_SAFETY_DISCLAIMER,
@@ -1362,9 +1364,23 @@ export const FitHubApp: React.FC = () => {
   // ---------------------------------------------------------------------------
   if (authState === "loading") {
     return (
-      <View style={[styles.root, { justifyContent: "center", alignItems: "center", padding: 24, paddingTop: topInset, paddingBottom: bottomInset }]}>
-        <Text style={styles.brand}>FitHub</Text>
-        <Text style={[styles.muted, { marginTop: 8 }]}>Checking your session...</Text>
+      <View style={[styles.root, { justifyContent: "center", alignItems: "center", padding: 24, paddingTop: topInset, paddingBottom: bottomInset, gap: 18 }]}>
+        <View style={styles.authMarkHero}>
+          <Svg width={28} height={28} viewBox="0 0 24 24">
+            <Rect x={3} y={7} width={3.5} height={10} rx={1.2} fill={COLORS.primary} />
+            <Rect x={17.5} y={7} width={3.5} height={10} rx={1.2} fill={COLORS.primary} />
+            <Rect x={6.5} y={10.8} width={11} height={2.4} rx={1} fill={COLORS.sky} />
+          </Svg>
+        </View>
+        <View style={{ alignItems: "center", gap: 4 }}>
+          <Text style={[styles.brand, { fontSize: 24 }]}>FitHub</Text>
+          <Text style={styles.muted}>Checking your session...</Text>
+        </View>
+        <View style={{ width: "86%", gap: 10 }}>
+          <LoadingSkeleton height={84} borderRadius={RADII.lg} />
+          <LoadingSkeleton height={52} borderRadius={RADII.md} />
+          <LoadingSkeleton height={16} width="65%" borderRadius={RADII.sm} style={{ alignSelf: "center" }} />
+        </View>
       </View>
     );
   }
@@ -1390,13 +1406,41 @@ export const FitHubApp: React.FC = () => {
 
     return (
       <View style={styles.root}>
-        <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: topInset + 12, paddingBottom: bottomInset + 16 }]}>
-          <Text style={[styles.brand, { fontSize: 28 }]}>FitHub</Text>
-          <Text style={styles.muted}>Welcome back. Sign in to continue your training plan.</Text>
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Svg width="100%" height={260} preserveAspectRatio="none" viewBox="0 0 400 260">
+            <Defs>
+              <RadialGradient id="loginGlow" cx="78%" cy="18%" r="75%">
+                <Stop offset="0%" stopColor={COLORS.primary} stopOpacity="0.22" />
+                <Stop offset="65%" stopColor={COLORS.violet} stopOpacity="0.08" />
+                <Stop offset="100%" stopColor={COLORS.bg} stopOpacity="0" />
+              </RadialGradient>
+            </Defs>
+            <Rect x="0" y="0" width="400" height="260" fill="url(#loginGlow)" />
+          </Svg>
+        </View>
 
-          <View style={[styles.card, { gap: 12, marginTop: 8 }]}>
+        <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: topInset + 16, paddingBottom: bottomInset + 20 }]}>
+          <View style={styles.loginHeroHeader}>
+            <View style={styles.authMarkHero}>
+              <Svg width={24} height={24} viewBox="0 0 24 24">
+                <Rect x={3} y={7} width={3.5} height={10} rx={1.2} fill={COLORS.primary} />
+                <Rect x={17.5} y={7} width={3.5} height={10} rx={1.2} fill={COLORS.primary} />
+                <Rect x={6.5} y={10.8} width={11} height={2.4} rx={1} fill={COLORS.sky} />
+              </Svg>
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.brand, { fontSize: 26 }]}>FitHub</Text>
+              <Text style={styles.muted}>Welcome back. Sign in to continue your training plan.</Text>
+            </View>
+          </View>
+
+          <GlassPanel ambientGlow highlighted style={{ gap: 12, marginTop: 4 }}>
             <Text style={styles.title}>Sign In</Text>
-            {!!authError && <Text style={{ color: COLORS.rose, fontSize: 13 }}>{authError}</Text>}
+            {!!authError && (
+              <View style={styles.authErrorBox}>
+                <Text style={{ color: COLORS.rose, fontSize: 12, fontWeight: "600" }}>{authError}</Text>
+              </View>
+            )}
             <TextInput
               value={loginEmail}
               onChangeText={setLoginEmail}
@@ -1414,9 +1458,13 @@ export const FitHubApp: React.FC = () => {
               placeholderTextColor={COLORS.muted}
               style={[styles.input, { flex: 0 }]}
             />
-            <TouchableOpacity style={[styles.primaryBtn, { opacity: authBusy ? 0.6 : 1 }]} disabled={authBusy} onPress={handleLogin}>
+            <PressableScale
+              style={[styles.primaryBtn, { opacity: authBusy ? 0.6 : 1 }]}
+              disabled={authBusy}
+              onPress={handleLogin}
+            >
               <Text style={styles.primaryBtnText}>{authBusy ? "Signing in..." : "Sign In"}</Text>
-            </TouchableOpacity>
+            </PressableScale>
             <SocialAuthButtons
               busy={authBusy}
               modeLabel="Sign In"
@@ -1432,10 +1480,10 @@ export const FitHubApp: React.FC = () => {
             >
               <Text style={{ color: COLORS.text, fontWeight: "700" }}>New to FitHub? Start Guided Setup</Text>
             </TouchableOpacity>
-          </View>
+          </GlassPanel>
 
           {typeof __DEV__ !== "undefined" && __DEV__ && devDemoProfiles.length > 0 && (
-            <View style={[styles.card, { gap: 8 }]}>
+            <GlassPanel style={{ gap: 8 }}>
               <Text style={styles.title}>Dev Only: Demo Accounts</Text>
               <Text style={styles.muted}>Visible only in local development when FITHUB_ALLOW_DEMO_PROFILES=true.</Text>
               {devDemoProfiles.slice(0, 3).map((dp) => (
@@ -1443,7 +1491,7 @@ export const FitHubApp: React.FC = () => {
                   <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 12 }}>{dp.full_name}</Text>
                 </TouchableOpacity>
               ))}
-            </View>
+            </GlassPanel>
           )}
         </ScrollView>
       </View>
@@ -1465,15 +1513,28 @@ export const FitHubApp: React.FC = () => {
 
   if (!dash) {
     return (
-      <View style={[styles.root, { justifyContent: "center", alignItems: "center", padding: 24, paddingTop: topInset, paddingBottom: bottomInset, gap: 12 }]}>
-        <Text style={styles.brand}>FitHub</Text>
-        <Text style={{ color: COLORS.rose, textAlign: "center" }}>{loadError || "Unable to load your FitHub profile."}</Text>
-        <TouchableOpacity style={styles.btn} onPress={bootstrap}>
-          <Text style={{ color: "#032219", fontWeight: "800" }}>Retry</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.chip} onPress={signOut}>
-          <Text style={{ color: COLORS.text, fontWeight: "700" }}>Sign Out</Text>
-        </TouchableOpacity>
+      <View style={[styles.root, { justifyContent: "center", alignItems: "center", padding: 24, paddingTop: topInset, paddingBottom: bottomInset, gap: 14 }]}>
+        <GlassPanel highlighted style={{ width: "100%", alignItems: "center", gap: 12 }}>
+          <View style={styles.authMarkHero}>
+            <Svg width={24} height={24} viewBox="0 0 24 24">
+              <Rect x={3} y={7} width={3.5} height={10} rx={1.2} fill={COLORS.primary} />
+              <Rect x={17.5} y={7} width={3.5} height={10} rx={1.2} fill={COLORS.primary} />
+              <Rect x={6.5} y={10.8} width={11} height={2.4} rx={1} fill={COLORS.sky} />
+            </Svg>
+          </View>
+          <Text style={[styles.brand, { fontSize: 22 }]}>FitHub</Text>
+          <Text style={{ color: COLORS.amber, textAlign: "center", fontSize: 13 }}>
+            {loadError || "Unable to load your FitHub profile."}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 10, width: "100%" }}>
+            <TouchableOpacity style={[styles.primaryBtn, { flex: 1, minHeight: 46 }]} onPress={bootstrap}>
+              <Text style={styles.primaryBtnText}>Retry</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.outlineBtn, { flex: 1, minHeight: 46 }]} onPress={signOut}>
+              <Text style={{ color: COLORS.text, fontWeight: "700" }}>Sign Out</Text>
+            </TouchableOpacity>
+          </View>
+        </GlassPanel>
       </View>
     );
   }
@@ -1484,22 +1545,73 @@ export const FitHubApp: React.FC = () => {
   const macros = dash.calorie_balance?.macros || {};
   const firstName = String(dash.user?.full_name || "Athlete").split(" ")[0];
   const isLocked = Boolean(dash.profile?.onboarding_completed);
+  const unreadHeaderCount = Number(notifData?.unread_count ?? dash.unread_notifications_count ?? 0);
+  const tierLabel =
+    dash.user.subscription_tier === "free"
+      ? "PRO"
+      : `${String(dash.user.subscription_tier).toUpperCase()} ✓`;
 
   return (
     <View style={styles.root}>
-      {/* Top Safe Header */}
+      {/* 3.A REFINED COMPACT HEADER */}
       <View style={[styles.header, { paddingTop: topInset }]}>
-        <View style={{ flex: 1, paddingRight: 10 }}>
-          <Text style={styles.brand}>FitHub</Text>
-          <Text style={styles.muted} numberOfLines={1}>
-            {dash.user.full_name} · {dash.profile.body_type?.toUpperCase()}
-          </Text>
+        <View style={styles.headerBrandCluster}>
+          <View style={styles.brandMarkBox}>
+            <Svg width={16} height={16} viewBox="0 0 24 24">
+              <Rect x={3} y={7} width={3.5} height={10} rx={1.2} fill={COLORS.primary} />
+              <Rect x={17.5} y={7} width={3.5} height={10} rx={1.2} fill={COLORS.primary} />
+              <Rect x={6.5} y={10.8} width={11} height={2.4} rx={1} fill={COLORS.sky} />
+            </Svg>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.brand}>FitHub</Text>
+            <Text style={styles.headerSubtitle} numberOfLines={1}>
+              {dash.user.full_name} · {String(dash.profile.body_type || "").toUpperCase()}
+            </Text>
+          </View>
         </View>
-        <TouchableOpacity style={styles.proPill} onPress={() => openUpgrade()} activeOpacity={0.85}>
-          <Text style={{ color: "#FFF", fontWeight: "800", fontSize: 12 }}>
-            {dash.user.subscription_tier === "free" ? "PRO ₹99/mo" : `${dash.user.subscription_tier.toUpperCase()} ✓`}
-          </Text>
-        </TouchableOpacity>
+
+        <View style={styles.headerRightCluster}>
+          <TouchableOpacity
+            onPress={() => setNotifInboxVisible(true)}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Open FitHub Alerts Inbox"
+            style={styles.bellBtn}
+          >
+            <Svg width={17} height={17} viewBox="0 0 24 24">
+              <Path
+                d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 10-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
+                stroke={COLORS.textSecondary}
+                strokeWidth={1.9}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                fill="none"
+              />
+            </Svg>
+            {unreadHeaderCount > 0 && <View style={styles.bellDot} />}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.proPill,
+              dash.user.subscription_tier !== "free" && styles.proPillMember,
+            ]}
+            onPress={() => openUpgrade()}
+            activeOpacity={0.85}
+          >
+            <View
+              style={[
+                styles.tierIndicatorDot,
+                {
+                  backgroundColor:
+                    dash.user.subscription_tier === "free" ? COLORS.violet : COLORS.emerald,
+                },
+              ]}
+            />
+            <Text style={styles.proPillText}>{tierLabel}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {!!notice && (
@@ -1509,120 +1621,29 @@ export const FitHubApp: React.FC = () => {
         </TouchableOpacity>
       )}
 
-      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: 20 }]}>
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: 22 }]}>
         {/* TODAY TAB */}
         {tab === "today" && (
-          <>
-            <View style={[styles.card, { borderColor: "rgba(10, 132, 255, 0.35)" }]}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: COLORS.primary, fontSize: 11, fontWeight: "800", letterSpacing: 1 }}>
-                    {translateText(appLanguage, "ready_to_train")} · {String(dash.profile.training_journey || "balanced_strength").replace(/_/g, " ").toUpperCase()}
-                  </Text>
-                  <Text style={{ color: COLORS.text, fontSize: 19, fontWeight: "800", marginTop: 4 }}>
-                    Hey {firstName}, {dash.overall_readiness_score ?? 90}% Ready
-                  </Text>
-                  <Text style={styles.muted}>
-                    🔥 {dash.user.current_streak_days}d streak · 🪙 {dash.user.grow_coins} GrowCoins
-                  </Text>
-                </View>
-                <TouchableOpacity style={styles.primaryBtnSmall} onPress={() => openGuidedWorkout()}>
-                  <Text style={{ color: "#FFF", fontWeight: "800", fontSize: 12 }}>
-                    {activeWeightPlan?.next_session_id
-                      ? translateText(appLanguage, "start_session")
-                      : translateText(appLanguage, "train_now")}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {activeWeightPlan && (
-              <WeeklyCalendarStrip
-                sessions={activeWeightPlan.sessions || []}
-                nextSessionId={activeWeightPlan.next_session_id}
-                selectedDayIdx={selectedPlanDayIdx}
-                streakDays={Number(dash.user?.current_streak_days || 0)}
-                completedDays={Number(activeWeightPlan.perfect_week?.completed_days || 0)}
-                plannedDays={Number(activeWeightPlan.perfect_week?.planned_days || daysPerWeek || 4)}
-                onSelectDay={(dayIdx) => {
-                  setSelectedPlanDayIdx(dayIdx);
-                  setTab("train");
-                }}
-              />
-            )}
-
-            <View style={styles.card}>
-              <CalorieMacroRingSvg
-                goal={dash.calorie_balance.goal_kcal}
-                food={dash.calorie_balance.food_kcal}
-                exercise={dash.calorie_balance.exercise_kcal}
-                remaining={dash.calorie_balance.remaining_kcal}
-              />
-              <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-                {[
-                  { label: "Protein", val: macros.protein_g || 0, tgt: macros.protein_target_g || 120, color: COLORS.emerald },
-                  { label: "Carbs", val: macros.carbs_g || 0, tgt: macros.carbs_target_g || 200, color: COLORS.primary },
-                  { label: "Fat", val: macros.fat_g || 0, tgt: macros.fat_target_g || 65, color: COLORS.amber },
-                ].map((m) => (
-                  <View key={m.label} style={styles.macroPill}>
-                    <Text style={{ color: m.color, fontWeight: "800", fontSize: 12 }}>{m.label}</Text>
-                    <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 12, marginTop: 2 }}>
-                      {Math.round(m.val)}/{m.tgt}g
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.title}>Daily Habits</Text>
-              <Text style={styles.muted}>
-                💧 {dash.habits?.water_ml || 0}/{dash.habits?.water_target_ml || 2500} ml · 👟 {dash.habits?.steps || 0} steps · 🧘 {dash.habits?.mindful_minutes || 0} min
-              </Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                <TouchableOpacity style={styles.chip} disabled={busyAction} onPress={() => addHabitDelta({ water_delta_ml: 250 })}>
-                  <Text style={styles.chipText}>+250ml Water</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.chip} disabled={busyAction} onPress={() => addHabitDelta({ steps_delta: 1000 })}>
-                  <Text style={styles.chipText}>+1,000 Steps</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.chip} disabled={busyAction} onPress={() => addHabitDelta({ mindful_minutes_delta: 5 })}>
-                  <Text style={styles.chipText}>+5m Breathwork</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              <TouchableOpacity
-                style={[styles.card, { flex: 1 }]}
-                onPress={() => setTab("profile")}
-                accessibilityLabel="90-Day Consistency Challenge summary"
-              >
-                <Text style={{ color: COLORS.primary, fontSize: 10, fontWeight: "800", textTransform: "uppercase" }}>90-Day Challenge</Text>
-                <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 15, marginTop: 4 }}>
-                  {challenge90?.enrolled ? `Day ${challenge90.current_day} of ${challenge90.total_days}` : "Not Started"}
-                </Text>
-                <Text style={styles.muted} numberOfLines={1}>
-                  {challenge90?.enrolled ? `${challenge90.qualified_days} qualified · ${challenge90.reward_display}` : "Earn 30d Pro free"}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.card, { flex: 1 }]}
-                onPress={() => setTab("profile")}
-                accessibilityLabel="Badges summary across 5 categories"
-              >
-                <Text style={{ color: COLORS.emerald, fontSize: 10, fontWeight: "800", textTransform: "uppercase" }}>5-Category Badges</Text>
-                <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 15, marginTop: 4 }}>
-                  {badgesPayload?.summary?.earned_count ?? dash.badges_summary?.earned_count ?? 0} / {badgesPayload?.summary?.total_count ?? dash.badges_summary?.total_count ?? 13}
-                </Text>
-                <Text style={styles.muted} numberOfLines={1}>
-                  {Number(notifData?.unread_count ?? dash.unread_notifications_count ?? 0)} unread alert(s)
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <MuscleRecoverySvg recovery={dash.muscle_recovery} gender={dash.profile.gender} />
-          </>
+          <TodayTab
+            appLanguage={appLanguage}
+            dash={dash}
+            activeWeightPlan={activeWeightPlan}
+            selectedPlanDayIdx={selectedPlanDayIdx}
+            daysPerWeek={daysPerWeek}
+            challenge90={challenge90}
+            badgesPayload={badgesPayload}
+            notifData={notifData}
+            busyAction={busyAction}
+            onStartGuidedWorkout={() => openGuidedWorkout()}
+            onSelectDayFromCalendar={(dayIdx) => {
+              setSelectedPlanDayIdx(dayIdx);
+              setTab("train");
+            }}
+            onAddHabitDelta={addHabitDelta}
+            onOpenProfile={() => setTab("profile")}
+            onOpenDiet={() => setTab("diet")}
+            onOpenNotifications={() => setNotifInboxVisible(true)}
+          />
         )}
 
         {/* TRAIN TAB */}
@@ -1657,738 +1678,206 @@ export const FitHubApp: React.FC = () => {
 
         {/* DIET TAB */}
         {tab === "diet" && (
-          <View style={{ gap: 12 }}>
-            <View style={styles.card}>
-              <Text style={styles.title}>{translateText(appLanguage, "diet_builder_title")}</Text>
-              <View style={styles.baselineBanner}>
-                <Text style={{ color: COLORS.muted, fontSize: 12 }}>
-                  Baseline: <Text style={{ color: COLORS.text, fontWeight: "700" }}>{String(dash.profile.body_type).toUpperCase()}</Text> ·{" "}
-                  <Text style={{ color: COLORS.text, fontWeight: "700" }}>
-                    {roundTo(Number(dash.profile.height_cm || 170), 1)} cm ({formatHeightImperial(Number(dash.profile.height_cm || 170))})
-                  </Text>
-                </Text>
-              </View>
-
-              <Text style={[styles.muted, { marginTop: 8 }]}>Country / Region</Text>
-              <TouchableOpacity
-                onPress={() => setCountryPickerOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel={`Region selector, selected ${formatCountryDisplay(country)}`}
-                style={[styles.input, { flex: 0, justifyContent: "space-between", flexDirection: "row", alignItems: "center", marginVertical: 6 }]}
-              >
-                <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
-                  {formatCountryDisplay(country)}
-                </Text>
-                <Text style={styles.muted}>Search ▾</Text>
-              </TouchableOpacity>
-
-              <Text style={styles.muted}>Diet Preference</Text>
-              <TouchableOpacity
-                onPress={() => setDietPickerOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel={`Diet preference selector, selected ${formatDietDisplay(buildDietStoredValue(dietType, customDietNote))}`}
-                style={[styles.input, { flex: 0, justifyContent: "space-between", flexDirection: "row", alignItems: "center", marginVertical: 6 }]}
-              >
-                <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
-                  {formatDietDisplay(buildDietStoredValue(dietType, customDietNote))}
-                </Text>
-                <Text style={styles.muted}>Select ▾</Text>
-              </TouchableOpacity>
-              {dietType === "other" && (
-                <TextInput
-                  value={customDietNote}
-                  onChangeText={setCustomDietNote}
-                  placeholder="Enter custom dietary pattern"
-                  placeholderTextColor={COLORS.muted}
-                  maxLength={56}
-                  style={[styles.input, { flex: 0, marginBottom: 6 }]}
-                />
-              )}
-              <Text style={[styles.muted, { marginBottom: 4 }]}>{DIET_SAFETY_DISCLAIMER}</Text>
-
-              <View style={{ flexDirection: "row", gap: 8, marginTop: 6, alignItems: "center" }}>
-                <Text style={styles.muted}>Weight ({weightUnit}):</Text>
-                <TextInput
-                  value={weightInput}
-                  onChangeText={handleWeightInputChange}
-                  keyboardType="decimal-pad"
-                  placeholder={`Weight ${weightUnit}`}
-                  placeholderTextColor={COLORS.muted}
-                  style={styles.input}
-                />
-                <View style={{ flexDirection: "row", gap: 4 }}>
-                  {(["kg", "lb"] as const).map((unit) => (
-                    <TouchableOpacity
-                      key={unit}
-                      onPress={() => toggleWeightUnit(unit)}
-                      style={[styles.chip, weightUnit === unit && styles.chipActive]}
-                    >
-                      <Text style={{ color: weightUnit === unit ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 11 }}>
-                        {unit.toUpperCase()}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
-
-              <TouchableOpacity style={[styles.primaryBtn, { marginTop: 12, opacity: busyAction ? 0.6 : 1 }]} disabled={busyAction} onPress={buildCustomDiet}>
-                <Text style={styles.primaryBtnText}>{translateText(appLanguage, "update_diet_plan")}</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* S2-03: Indian & Global Food Search with Household Portions (katori, roti, bowl) */}
-            <View style={styles.card}>
-              <Text style={styles.title}>{translateText(appLanguage, "food_search_title")}</Text>
-              <Text style={styles.muted}>{translateText(appLanguage, "food_search_hint")}</Text>
-              <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
-                <TextInput
-                  value={foodQuery}
-                  onChangeText={setFoodQuery}
-                  placeholder="Search dosa, dal, roti, khichdi, curd, paneer..."
-                  placeholderTextColor={COLORS.muted}
-                  style={styles.input}
-                />
-                <TouchableOpacity style={styles.btn} onPress={() => searchFoodsCatalog()} disabled={busyAction}>
-                  <Text style={{ color: "#032219", fontWeight: "800" }}>Search</Text>
-                </TouchableOpacity>
-              </View>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8, alignItems: "center" }}>
-                <TouchableOpacity
-                  onPress={() => {
-                    const next = !foodDietFilter;
-                    setFoodDietFilter(next);
-                    searchFoodsCatalog(foodQuery, next);
-                  }}
-                  style={[styles.chip, foodDietFilter && styles.chipActive]}
-                >
-                  <Text style={{ color: foodDietFilter ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 11 }}>
-                    {foodDietFilter ? translateText(appLanguage, "my_diet_only") : translateText(appLanguage, "all_diets")}
-                  </Text>
-                </TouchableOpacity>
-                {HOUSEHOLD_PORTION_PRESETS.map((preset) => {
-                  const active = foodMultiplier === preset.multiplier;
-                  return (
-                    <TouchableOpacity
-                      key={preset.label}
-                      onPress={() => setFoodMultiplier(preset.multiplier)}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text style={{ color: active ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 11 }}>
-                        {preset.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-              {foodResults.length === 0 ? (
-                <Text style={[styles.muted, { marginTop: 8 }]}>No matching foods found. Try switching to All Foods or searching a staple.</Text>
-              ) : (
-                <View style={{ marginTop: 8 }}>
-                  {foodResults.slice(0, 6).map((item: any) => (
-                    <View
-                      key={item.id}
-                      style={{ paddingVertical: 8, borderTopWidth: 1, borderColor: COLORS.border, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 13 }}>{item.name}</Text>
-                        <Text style={styles.muted}>
-                          {foodMultiplier}× {item.serving_label} · {Math.round(Number(item.calories_kcal || 0) * foodMultiplier)} kcal · P{" "}
-                          {roundTo(Number(item.protein_g || 0) * foodMultiplier, 1)}g
-                        </Text>
-                      </View>
-                      <TouchableOpacity style={styles.chip} onPress={() => logFoodCatalogItem(item)} disabled={busyAction}>
-                        <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 11 }}>+ Log</Text>
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </View>
-
-            {/* NEW-05 (S2-03): Eating Out Smart Swaps & Visual Household Portion Reference */}
-            {eatingOutData && (
-              <View style={styles.card}>
-                <Text style={styles.title}>{translateText(appLanguage, "eating_out_title")}</Text>
-                <Text style={styles.muted}>{translateText(appLanguage, "eating_out_hint")}</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 8 }}>
-                  {(eatingOutData.categories || []).map((cat: any) => {
-                    const active = eatingOutCat === cat.id;
-                    return (
-                      <TouchableOpacity
-                        key={cat.id}
-                        onPress={() => selectEatingOutCategory(cat.id)}
-                        style={[styles.chip, active && styles.chipActive]}
-                      >
-                        <Text style={{ color: active ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 11 }}>{cat.label}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-                {(eatingOutData.swaps || []).slice(0, 4).map((sw: any) => (
-                  <View key={sw.id} style={{ padding: 10, borderRadius: 10, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, marginTop: 6, gap: 3 }}>
-                    <Text style={{ color: COLORS.amber, fontSize: 11, fontWeight: "800" }}>Instead of: {sw.avoid_or_heavy}</Text>
-                    <Text style={{ color: COLORS.emerald, fontSize: 13, fontWeight: "800" }}>Choose: {sw.smart_swap}</Text>
-                    <Text style={styles.muted}>
-                      ~{sw.est_kcal} kcal · P {sw.est_protein_g}g · {sw.serving_note}
-                    </Text>
-                    <Text style={{ color: COLORS.text, fontSize: 11 }}>{sw.why_better}</Text>
-                  </View>
-                ))}
-                {(eatingOutData.household_portions || []).length > 0 && (
-                  <View style={[styles.baselineBanner, { marginTop: 10 }]}>
-                    <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 11, marginBottom: 4 }}>Indian Portion Visual Guide</Text>
-                    {(eatingOutData.household_portions || []).map((hp: any) => (
-                      <Text key={hp.unit} style={styles.muted}>
-                        • {hp.unit} = {hp.metric} ({hp.examples})
-                      </Text>
-                    ))}
-                    <Text style={{ color: COLORS.muted, fontSize: 10, marginTop: 4 }}>{eatingOutData.disclaimer}</Text>
-                  </View>
-                )}
-              </View>
-            )}
-
-            {dietPlan && (
-              <View style={styles.card}>
-                <Text style={styles.title}>{dietPlan.country_name} · {dietPlan.diet_type.toUpperCase()} ({dietPlan.metabolic_profile.daily_calorie_target} kcal)</Text>
-                {(dietPlan.meals || []).map((m: any) => (
-                  <View key={m.meal_slot} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: COLORS.border, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: COLORS.emerald, fontWeight: "700", fontSize: 11 }}>{m.meal_slot.toUpperCase()}</Text>
-                      <Text style={{ color: COLORS.text, fontWeight: "700" }}>{m.food_name}</Text>
-                      <Text style={styles.muted}>{m.calories_kcal} kcal · P {m.protein_g}g · C {m.carbs_g}g · F {m.fat_g}g</Text>
-                    </View>
-                    <TouchableOpacity style={styles.chip} onPress={() => logPlannedMeal(m)}>
-                      <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 11 }}>+ Log</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))}
-              </View>
-            )}
-
-            <View style={styles.card}>
-              <Text style={styles.title}>{translateText(appLanguage, "quick_meal_estimator")}</Text>
-              <Text style={styles.muted}>Rule-based Indian/global plate estimator (confirm before logging).</Text>
-              <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
-                <TextInput value={snapInput} onChangeText={setSnapInput} placeholder="e.g. 2 roti dal paneer" placeholderTextColor={COLORS.muted} style={styles.input} />
-                <TouchableOpacity style={styles.btn} onPress={analyzeSnapText}>
-                  <Text style={{ color: "#032219", fontWeight: "800" }}>Estimate</Text>
-                </TouchableOpacity>
-              </View>
-              {snapPreview && (
-                <View style={{ marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: COLORS.surface, gap: 4 }}>
-                  <Text style={{ color: COLORS.text, fontWeight: "700" }}>{snapPreview.summary_name}</Text>
-                  <Text style={styles.muted}>
-                    {snapPreview.calories_kcal} kcal · P {snapPreview.protein_g}g · C {snapPreview.carbs_g}g · F {snapPreview.fat_g}g
-                  </Text>
-                  <TouchableOpacity
-                    style={[styles.btn, { marginTop: 6, alignItems: "center" }]}
-                    onPress={() =>
-                      logPlannedMeal({
-                        meal_slot: snapPreview.meal_slot || "lunch",
-                        food_name: snapPreview.summary_name,
-                        calories_kcal: snapPreview.calories_kcal,
-                        protein_g: snapPreview.protein_g,
-                        carbs_g: snapPreview.carbs_g,
-                        fat_g: snapPreview.fat_g,
-                      })
-                    }
-                  >
-                    <Text style={{ color: "#032219", fontWeight: "800" }}>{translateText(appLanguage, "confirm_log_meal")}</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-              {todayMeals.length > 0 && (
-                <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderColor: COLORS.border }}>
-                  <Text style={styles.muted}>Logged today: {todayMeals.length} meal(s)</Text>
-                </View>
-              )}
-            </View>
-          </View>
+          <DietTab
+            appLanguage={appLanguage}
+            dash={dash}
+            busyAction={busyAction}
+            country={country}
+            dietType={dietType}
+            customDietNote={customDietNote}
+            weightUnit={weightUnit}
+            weightInput={weightInput}
+            foodQuery={foodQuery}
+            foodDietFilter={foodDietFilter}
+            foodResults={foodResults}
+            foodMultiplier={foodMultiplier}
+            eatingOutData={eatingOutData}
+            eatingOutCat={eatingOutCat}
+            dietPlan={dietPlan}
+            snapInput={snapInput}
+            snapPreview={snapPreview}
+            todayMeals={todayMeals}
+            onOpenCountryPicker={() => setCountryPickerOpen(true)}
+            onOpenDietPicker={() => setDietPickerOpen(true)}
+            onChangeCustomDietNote={setCustomDietNote}
+            onChangeWeightInput={handleWeightInputChange}
+            onToggleWeightUnit={toggleWeightUnit}
+            onBuildCustomDiet={buildCustomDiet}
+            onChangeFoodQuery={setFoodQuery}
+            onSearchFoods={searchFoodsCatalog}
+            onToggleFoodDietFilter={() => {
+              const next = !foodDietFilter;
+              setFoodDietFilter(next);
+              searchFoodsCatalog(foodQuery, next);
+            }}
+            onSelectFoodMultiplier={setFoodMultiplier}
+            onLogFoodItem={logFoodCatalogItem}
+            onSelectEatingOutCategory={selectEatingOutCategory}
+            onLogPlannedMeal={logPlannedMeal}
+            onChangeSnapInput={setSnapInput}
+            onAnalyzeSnapText={analyzeSnapText}
+            onAddWaterMl={(delta) => addHabitDelta({ water_delta_ml: delta })}
+          />
         )}
 
         {/* COACH TAB */}
         {tab === "coach" && (
-          <View style={styles.card}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <Text style={styles.title}>FitHub AI Coach</Text>
-              {coachQuota && (
-                <Text style={{ color: COLORS.primary, fontSize: 11, fontWeight: "800" }}>
-                  {coachQuota.unlimited ? "PRO UNLIMITED" : `${coachQuota.remaining}/${coachQuota.limit} LEFT TODAY`}
-                </Text>
-              )}
-            </View>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-              {["15-min workout today", "High-protein veg meal", "Yoga & recovery"].map((q) => (
-                <TouchableOpacity key={q} style={styles.chip} onPress={() => sendCoachMessage(q)}>
-                  <Text style={styles.chipText}>{q}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            {messages.map((m, idx) => (
-              <View
-                key={idx}
-                style={{
-                  backgroundColor: m.sender === "user" ? COLORS.primary : COLORS.surface,
-                  padding: 12,
-                  borderRadius: 12,
-                  marginTop: 8,
-                }}
-              >
-                <Text style={{ color: "#F8FAFC", lineHeight: 19 }}>{m.message}</Text>
-              </View>
-            ))}
-            <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-              <TextInput value={coachInput} onChangeText={setCoachInput} placeholder="Ask FitHub Coach..." placeholderTextColor={COLORS.muted} style={styles.input} />
-              <TouchableOpacity style={styles.primaryBtnSmall} onPress={() => sendCoachMessage()}>
-                <Text style={{ color: "#FFF", fontWeight: "800" }}>Send</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <CoachTab
+            coachQuota={coachQuota}
+            messages={messages}
+            coachInput={coachInput}
+            busyAction={busyAction}
+            onChangeCoachInput={setCoachInput}
+            onSendCoachMessage={sendCoachMessage}
+          />
         )}
 
         {/* PROFILE TAB */}
         {tab === "profile" && (
-          <View style={{ gap: 12 }}>
-            {dash.athlete_score_summary && (
-              <AthleteScoreCard
-                data={dash.athlete_score_summary}
-                titleLabel={translateText(appLanguage, "athlete_score_title")}
-                digestTitleLabel={translateText(appLanguage, "weekly_digest_title")}
-              />
-            )}
-            <View style={styles.card}>
-              <Text style={styles.title}>Permanent Baseline</Text>
-              <Text style={styles.muted}>Gender and body type were captured during onboarding and stay read-only to keep your physiological model consistent.</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                <View
-                  accessible
-                  accessibilityState={{ disabled: true }}
-                  accessibilityLabel={`Gender ${String(dash.profile.gender).replace(/_/g, " ")}, set during onboarding`}
-                  style={styles.readOnlyChip}
-                >
-                  <Text style={styles.readOnlyChipLabel}>Gender</Text>
-                  <Text style={styles.readOnlyChipVal}>{String(dash.profile.gender).replace(/_/g, " ")}</Text>
-                  <Text style={styles.readOnlyChipHint}>Set during onboarding</Text>
-                </View>
-                <View
-                  accessible
-                  accessibilityState={{ disabled: true }}
-                  accessibilityLabel={`Body Type ${dash.profile.body_type}, set during onboarding`}
-                  style={styles.readOnlyChip}
-                >
-                  <Text style={styles.readOnlyChipLabel}>Body Type</Text>
-                  <Text style={styles.readOnlyChipVal}>{dash.profile.body_type}</Text>
-                  <Text style={styles.readOnlyChipHint}>Set during onboarding</Text>
-                </View>
-              </View>
-
-              <View style={styles.heightRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.readOnlyChipLabel}>Height</Text>
-                  <Text style={[styles.readOnlyChipVal, { marginTop: 2 }]}>
-                    {roundTo(Number(dash.profile.height_cm || 170), 1)} cm · {formatHeightImperial(Number(dash.profile.height_cm || 170))}
-                  </Text>
-                  <Text style={styles.readOnlyChipHint}>Used for BMR, BMI & daily macro targets</Text>
-                </View>
-                <TouchableOpacity style={styles.primaryBtnSmall} onPress={openEditHeightModal}>
-                  <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 12 }}>Edit Height</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={[styles.card, { gap: 10 }]}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={styles.title}>Editable Profile & Preferences</Text>
-                <View style={{ flexDirection: "row", gap: 4 }}>
-                  {(["kg", "lb"] as const).map((unit) => (
-                    <TouchableOpacity
-                      key={unit}
-                      onPress={() => toggleWeightUnit(unit)}
-                      style={[styles.chip, { minHeight: 32, paddingVertical: 5, paddingHorizontal: 10 }, weightUnit === unit && styles.chipActive]}
-                    >
-                      <Text style={{ color: weightUnit === unit ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 11 }}>
-                        {unit.toUpperCase()}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.muted}>Age</Text>
-                  <TextInput value={ageInput} onChangeText={setAgeInput} keyboardType="number-pad" style={[styles.input, { flex: 0, marginTop: 4 }]} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.muted}>Weight ({weightUnit})</Text>
-                  <TextInput value={weightInput} onChangeText={handleWeightInputChange} keyboardType="decimal-pad" style={[styles.input, { flex: 0, marginTop: 4 }]} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.muted}>Target ({weightUnit})</Text>
-                  <TextInput value={targetWeightInput} onChangeText={handleTargetWeightInputChange} keyboardType="decimal-pad" style={[styles.input, { flex: 0, marginTop: 4 }]} />
-                </View>
-              </View>
-
-              <Text style={styles.muted}>Country / Region & Diet Preference</Text>
-              <TouchableOpacity
-                onPress={() => setCountryPickerOpen(true)}
-                style={[styles.input, { flex: 0, justifyContent: "space-between", flexDirection: "row", alignItems: "center" }]}
-              >
-                <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
-                  {formatCountryDisplay(country)}
-                </Text>
-                <Text style={styles.muted}>Change ▾</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setDietPickerOpen(true)}
-                style={[styles.input, { flex: 0, justifyContent: "space-between", flexDirection: "row", alignItems: "center" }]}
-              >
-                <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
-                  {formatDietDisplay(buildDietStoredValue(dietType, customDietNote))}
-                </Text>
-                <Text style={styles.muted}>Change ▾</Text>
-              </TouchableOpacity>
-              {dietType === "other" && (
-                <TextInput
-                  value={customDietNote}
-                  onChangeText={setCustomDietNote}
-                  placeholder="Enter custom dietary pattern"
-                  placeholderTextColor={COLORS.muted}
-                  maxLength={56}
-                  style={[styles.input, { flex: 0 }]}
-                />
-              )}
-
-              <Text style={styles.muted}>Primary Goal</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                {["fat_loss", "recomposition", "muscle_gain", "endurance", "flexibility", "general_fitness"].map((g) => (
-                  <TouchableOpacity key={g} onPress={() => setPrimaryGoal(g)} style={[styles.chip, primaryGoal === g && styles.chipActive]}>
-                    <Text style={{ color: primaryGoal === g ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 11 }}>{g.replace(/_/g, " ")}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <Text style={styles.muted}>Fitness Level</Text>
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                {(["beginner", "intermediate", "advanced"] as FitnessLevelCode[]).map((lvl) => (
-                  <TouchableOpacity key={lvl} onPress={() => setFitnessLevel(lvl)} style={[styles.chip, fitnessLevel === lvl && styles.chipActive]}>
-                    <Text style={{ color: fitnessLevel === lvl ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 11 }}>{lvl}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
-                <Text style={styles.muted}>Training days / week: {daysPerWeek}</Text>
-                <View style={{ flexDirection: "row", gap: 6 }}>
-                  <TouchableOpacity style={styles.chip} onPress={() => setDaysPerWeek((d) => Math.max(1, d - 1))}>
-                    <Text style={styles.chipText}>-</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.chip} onPress={() => setDaysPerWeek((d) => Math.min(7, d + 1))}>
-                    <Text style={styles.chipText}>+</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <TouchableOpacity
-                onPress={() => setRemindersEnabled((v) => !v)}
-                style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6 }}
-              >
-                <Text style={{ color: COLORS.text, fontWeight: "700" }}>Training Reminders</Text>
-                <Text style={{ color: remindersEnabled ? COLORS.emerald : COLORS.muted, fontWeight: "800" }}>
-                  {remindersEnabled ? "ON ✓" : "OFF"}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={[styles.primaryBtn, { opacity: busyAction ? 0.6 : 1 }]} disabled={busyAction} onPress={saveEditableProfile}>
-                <Text style={styles.primaryBtnText}>Save Profile Changes</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* 90-DAY CONSISTENCY CHALLENGE CARD */}
-            <View style={[styles.card, { gap: 8 }]}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={styles.title}>90-Day Consistency Challenge</Text>
-                <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 11 }}>30 DAYS PRO REWARD</Text>
-              </View>
-              <Text style={styles.muted}>
-                Rule: Complete {challenge90?.rules?.planned_workouts_per_week ?? daysPerWeek} workout day(s) per 7-day week for 90 days. Up to{" "}
-                {challenge90?.rules?.allowed_rest_days_per_week ?? Math.max(0, 7 - daysPerWeek)} planned rest day(s)/week count safely; exceeding weekly rest fails cleanly.
-              </Text>
-              {challenge90?.enrolled ? (
-                <View style={{ gap: 6, marginTop: 4 }}>
-                  <View style={styles.baselineBanner}>
-                    <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 14 }}>
-                      Day {challenge90.current_day} of {challenge90.total_days} · {String(challenge90.status).toUpperCase()}
-                    </Text>
-                    <Text style={styles.muted}>
-                      Started {challenge90.start_date} · Workout days: {challenge90.completed_workout_days} · Rest days: {challenge90.planned_rest_days_used} · Remaining:{" "}
-                      {challenge90.remaining_days} · Next milestone: Day {challenge90.next_milestone}
-                    </Text>
-                    <Text style={{ color: COLORS.primary, fontWeight: "700", fontSize: 12, marginTop: 4 }}>
-                      Reward status: {challenge90.reward_display}
-                      {challenge90.reward_expires_at ? ` (expires ${String(challenge90.reward_expires_at).slice(0, 10)})` : ""}
-                    </Text>
-                    {!!challenge90.failure_reason && (
-                      <Text style={{ color: COLORS.rose, fontSize: 12, marginTop: 4 }}>{challenge90.failure_reason}</Text>
-                    )}
-                  </View>
-                  {challenge90.reward_status === "available" && (
-                    <TouchableOpacity style={[styles.btn, { alignItems: "center" }]} onPress={claimConsistency90Reward} disabled={busyAction}>
-                      <Text style={{ color: "#032219", fontWeight: "800" }}>Claim 30-Day FitHub Pro Reward</Text>
-                    </TouchableOpacity>
-                  )}
-                  {challenge90.status === "failed" && (
-                    <TouchableOpacity style={styles.outlineBtn} onPress={() => startOrRestartConsistency90(true)} disabled={busyAction}>
-                      <Text style={{ color: COLORS.text, fontWeight: "700" }}>Restart 90-Day Challenge</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              ) : (
-                <TouchableOpacity style={[styles.primaryBtn, { marginTop: 4 }]} onPress={() => startOrRestartConsistency90(false)} disabled={busyAction}>
-                  <Text style={styles.primaryBtnText}>Start 90-Day Challenge</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-
-            {/* 5-CATEGORY BADGES & ACHIEVEMENTS */}
-            <View style={[styles.card, { gap: 10 }]}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={styles.title}>Badges & Achievements</Text>
-                <Text style={styles.muted}>
-                  {badgesPayload?.summary?.earned_count ?? 0}/{badgesPayload?.summary?.total_count ?? 0} Earned
-                </Text>
-              </View>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                <TouchableOpacity onPress={() => setBadgeCatFilter("all")} style={[styles.chip, badgeCatFilter === "all" && styles.chipActive]}>
-                  <Text style={{ color: badgeCatFilter === "all" ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 11 }}>All (5)</Text>
-                </TouchableOpacity>
-                {(badgesPayload?.categories || []).map((cat: any) => (
-                  <TouchableOpacity
-                    key={cat.category}
-                    onPress={() => setBadgeCatFilter(cat.category)}
-                    style={[styles.chip, badgeCatFilter === cat.category && styles.chipActive]}
-                  >
-                    <Text style={{ color: badgeCatFilter === cat.category ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 11 }}>
-                      {cat.label} ({cat.earned_count}/{cat.total_count})
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {(badgesPayload?.categories || [])
-                .filter((c: any) => badgeCatFilter === "all" || c.category === badgeCatFilter)
-                .flatMap((c: any) => c.badges || [])
-                .map((b: any) => (
-                  <TouchableOpacity
-                    key={b.id}
-                    onPress={() => setSelectedBadge(b)}
-                    accessibilityLabel={`${b.name}, category ${b.category_label}, ${b.earned ? "Earned" : "Locked"}`}
-                    style={[
-                      styles.readOnlyChip,
-                      {
-                        flex: 0,
-                        borderColor: b.earned ? COLORS.emerald : COLORS.border,
-                        opacity: b.earned ? 1 : 0.78,
-                      },
-                    ]}
-                  >
-                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 13, flex: 1 }}>{b.name}</Text>
-                      <Text style={{ color: b.earned ? COLORS.emerald : COLORS.muted, fontWeight: "800", fontSize: 10, textTransform: "uppercase" }}>
-                        {b.earned ? `EARNED · ${b.tier}` : "LOCKED"}
-                      </Text>
-                    </View>
-                    <Text style={styles.muted}>{b.category_label} · {b.criteria_label}</Text>
-                    <Text style={{ color: COLORS.primary, fontSize: 11, fontWeight: "700", marginTop: 4 }}>
-                      Progress: {b.progress_value} / {b.target_value} ({b.progress_pct}%)
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-            </View>
-
-            {/* NOTIFICATIONS, QUIET HOURS & ALERTS INBOX */}
-            <View style={[styles.card, { gap: 10 }]}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={styles.title}>Notifications & Quiet Hours</Text>
-                <TouchableOpacity style={styles.chip} onPress={() => setNotifInboxVisible(true)}>
-                  <Text style={{ color: COLORS.primary, fontWeight: "800", fontSize: 11 }}>
-                    Inbox ({notifData?.unread_count ?? 0})
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              <Text style={styles.muted}>
-                Local reminder permissions protect your schedule and avoid rest days or quiet hours. Remote push notifications are currently planned (not configured).
-              </Text>
-              <View style={styles.baselineBanner}>
-                <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 12 }}>
-                  OS Permission: {String(notifPrefs.os_permission_status).toUpperCase()} · {scheduleStateText}
-                </Text>
-                {notifPrefs.os_permission_status !== "granted" && (
-                  <TouchableOpacity style={[styles.primaryBtnSmall, { marginTop: 8, alignSelf: "flex-start" }]} onPress={handleEnableLocalNotificationPermission}>
-                    <Text style={{ color: "#FFF", fontWeight: "800", fontSize: 12 }}>Allow Local Reminders</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              {([
-                ["master_enabled", "Master Notifications"],
-                ["workout_reminders_enabled", "Workout & Streak Reminders"],
-                ["pr_milestones_enabled", "PRs & Workout Milestones"],
-                ["weekly_recap_enabled", "Weekly Progress Summary"],
-                ["reward_alerts_enabled", "Challenge Reward Status"],
-                ["challenge_activity_enabled", "Challenge Group Aggregate Updates"],
-                ["lock_screen_private_details", "Show Private Details on Lock Screen"],
-              ] as [keyof NotificationPrefsState, string][]).map(([key, label]) => {
-                const enabled = Boolean(notifPrefs[key]);
-                return (
-                  <TouchableOpacity
-                    key={key}
-                    onPress={() => updateNotificationPreferencePatch({ [key]: !enabled })}
-                    style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 }}
-                  >
-                    <Text style={{ color: COLORS.text, fontWeight: "600", fontSize: 13, flex: 1, paddingRight: 8 }}>{label}</Text>
-                    <Text style={{ color: enabled ? COLORS.emerald : COLORS.muted, fontWeight: "800", fontSize: 12 }}>
-                      {enabled ? "ON" : "OFF"}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.muted}>Reminder Hour (0–23)</Text>
-                  <TextInput value={reminderHourInput} onChangeText={setReminderHourInput} keyboardType="number-pad" style={[styles.input, { flex: 0, marginTop: 4 }]} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.muted}>Minute (0–59)</Text>
-                  <TextInput value={reminderMinInput} onChangeText={setReminderMinInput} keyboardType="number-pad" style={[styles.input, { flex: 0, marginTop: 4 }]} />
-                </View>
-              </View>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.muted}>Quiet Start (HH:MM)</Text>
-                  <TextInput value={quietStartInput} onChangeText={setQuietStartInput} style={[styles.input, { flex: 0, marginTop: 4 }]} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.muted}>Quiet End (HH:MM)</Text>
-                  <TextInput value={quietEndInput} onChangeText={setQuietEndInput} style={[styles.input, { flex: 0, marginTop: 4 }]} />
-                </View>
-              </View>
-              <TouchableOpacity style={styles.outlineBtn} onPress={saveNotificationScheduleSettings} disabled={busyAction}>
-                <Text style={{ color: COLORS.text, fontWeight: "700" }}>Save Reminder & Quiet Hours</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.title}>Gym Pass & Subscription</Text>
-              {gymSponsorship ? (
-                <View style={{ marginTop: 8, padding: 10, borderRadius: 12, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.emerald }}>
-                  <Text style={{ color: COLORS.emerald, fontWeight: "800" }}>Sponsored Free by {gymSponsorship.gym_name}</Text>
-                  <Text style={styles.muted}>Tier: {gymSponsorship.included_tier.toUpperCase()} · Code: {gymSponsorship.pass_code_used || "DIRECT"}</Text>
-                </View>
-              ) : (
-                <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
-                  <TextInput
-                    value={gymCodeInput}
-                    onChangeText={setGymCodeInput}
-                    autoCapitalize="characters"
-                    placeholder="Enter Gym Member Pass Code"
-                    placeholderTextColor={COLORS.muted}
-                    style={styles.input}
-                  />
-                  <TouchableOpacity style={styles.btn} onPress={() => redeemGymCode(false)}>
-                    <Text style={{ color: "#032219", fontWeight: "700" }}>Claim</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-              <TouchableOpacity style={[styles.btn, { marginTop: 12, alignItems: "center" }]} onPress={() => openUpgrade("Compare Free vs Pro AutoPay")}>
-                <Text style={{ color: "#032219", fontWeight: "800" }}>FitHub Pro · ₹99/mo or ₹1,099/yr</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.outlineBtn, { marginTop: 10 }]} onPress={signOut}>
-                <Text style={{ color: COLORS.rose, fontWeight: "700" }}>{translateText(appLanguage, "sign_out")}</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Privacy Consent, Language (EN/HI), DPDP Export & Account Deletion (S2-04) */}
-            <View style={[styles.card, { gap: 10 }]}>
-              <Text style={styles.title}>{translateText(appLanguage, "privacy_title")}</Text>
-              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 13 }}>{translateText(appLanguage, "app_language_label")}</Text>
-                <View style={{ flexDirection: "row", gap: 6 }}>
-                  {LANGUAGE_OPTIONS.map((opt) => {
-                    const active = appLanguage === opt.id;
-                    return (
-                      <TouchableOpacity
-                        key={opt.id}
-                        onPress={() => changeAppLanguage(opt.id)}
-                        style={[styles.chip, active && styles.chipActive]}
-                      >
-                        <Text style={{ color: active ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 12 }}>{opt.label}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-              <Text style={styles.muted}>
-                Active Engine: {mlReadiness?.active_engine || "rules-wt-v1.0"} · ML Model:{" "}
-                {mlReadiness?.ml_active ? "Active" : "Disabled (rules-based baseline active)"}
-              </Text>
-              {mlReadiness?.measured_dataset && (
-                <Text style={styles.muted}>
-                  Consented ML pool: {mlReadiness.measured_dataset.consented_users} users ·{" "}
-                  {mlReadiness.measured_dataset.consented_feedback_events} feedback events
-                </Text>
-              )}
-              <TouchableOpacity
-                onPress={async () => {
-                  const next = !mlTrainingConsent;
-                  setMlTrainingConsent(next);
-                  await apiRequest("/api/v1/profile", {
-                    method: "PATCH",
-                    body: JSON.stringify({ ml_training_consent: next }),
-                  }).catch(() => null);
-                  await refreshAll();
-                }}
-                style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 }}
-              >
-                <Text style={{ color: COLORS.text, fontWeight: "600", fontSize: 13, flex: 1, paddingRight: 8 }}>
-                  Opt-In: Anonymized ML Model Training
-                </Text>
-                <Text style={{ color: mlTrainingConsent ? COLORS.emerald : COLORS.muted, fontWeight: "800" }}>
-                  {mlTrainingConsent ? "ON" : "OFF"}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.outlineBtn, { borderColor: COLORS.primary }]}
-                onPress={handleExportOwnData}
-                disabled={busyAction}
-              >
-                <Text style={{ color: COLORS.primary, fontWeight: "700" }}>{translateText(appLanguage, "export_my_data")}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.outlineBtn, { borderColor: COLORS.rose }]}
-                onPress={() => setDeleteConfirmVisible(true)}
-              >
-                <Text style={{ color: COLORS.rose, fontWeight: "700" }}>{translateText(appLanguage, "delete_account_btn")}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <ProfileTab
+            appLanguage={appLanguage}
+            dash={dash}
+            busyAction={busyAction}
+            weightUnit={weightUnit}
+            ageInput={ageInput}
+            weightInput={weightInput}
+            targetWeightInput={targetWeightInput}
+            country={country}
+            dietType={dietType}
+            customDietNote={customDietNote}
+            primaryGoal={primaryGoal}
+            fitnessLevel={fitnessLevel}
+            daysPerWeek={daysPerWeek}
+            remindersEnabled={remindersEnabled}
+            challenge90={challenge90}
+            badgesPayload={badgesPayload}
+            badgeCatFilter={badgeCatFilter}
+            notifData={notifData}
+            notifPrefs={notifPrefs}
+            scheduleStateText={scheduleStateText}
+            reminderHourInput={reminderHourInput}
+            reminderMinInput={reminderMinInput}
+            quietStartInput={quietStartInput}
+            quietEndInput={quietEndInput}
+            gymSponsorship={gymSponsorship}
+            gymCodeInput={gymCodeInput}
+            mlReadiness={mlReadiness}
+            mlTrainingConsent={mlTrainingConsent}
+            onToggleWeightUnit={toggleWeightUnit}
+            onOpenEditHeight={openEditHeightModal}
+            onChangeAgeInput={setAgeInput}
+            onChangeWeightInput={handleWeightInputChange}
+            onChangeTargetWeightInput={handleTargetWeightInputChange}
+            onOpenCountryPicker={() => setCountryPickerOpen(true)}
+            onOpenDietPicker={() => setDietPickerOpen(true)}
+            onChangeCustomDietNote={setCustomDietNote}
+            onSelectPrimaryGoal={setPrimaryGoal}
+            onSelectFitnessLevel={setFitnessLevel}
+            onChangeDaysPerWeek={(delta) =>
+              setDaysPerWeek((d) => Math.max(1, Math.min(7, d + delta)))
+            }
+            onToggleRemindersEnabled={() => setRemindersEnabled((v) => !v)}
+            onSaveProfile={saveEditableProfile}
+            onClaimConsistencyReward={claimConsistency90Reward}
+            onStartOrRestartChallenge={startOrRestartConsistency90}
+            onSelectBadgeCat={setBadgeCatFilter}
+            onSelectBadge={setSelectedBadge}
+            onOpenNotificationsInbox={() => setNotifInboxVisible(true)}
+            onEnableLocalPermission={handleEnableLocalNotificationPermission}
+            onUpdateNotifPref={updateNotificationPreferencePatch}
+            onChangeReminderHour={setReminderHourInput}
+            onChangeReminderMin={setReminderMinInput}
+            onChangeQuietStart={setQuietStartInput}
+            onChangeQuietEnd={setQuietEndInput}
+            onSaveNotifSchedule={saveNotificationScheduleSettings}
+            onChangeGymCodeInput={setGymCodeInput}
+            onRedeemGymCode={() => redeemGymCode(false)}
+            onOpenUpgrade={openUpgrade}
+            onSignOut={signOut}
+            onChangeAppLanguage={changeAppLanguage}
+            onToggleMlConsent={async () => {
+              const next = !mlTrainingConsent;
+              setMlTrainingConsent(next);
+              await apiRequest("/api/v1/profile", {
+                method: "PATCH",
+                body: JSON.stringify({ ml_training_consent: next }),
+              }).catch(() => null);
+              await refreshAll();
+            }}
+            onExportOwnData={handleExportOwnData}
+            onOpenDeleteConfirm={() => setDeleteConfirmVisible(true)}
+          />
         )}
       </ScrollView>
 
-      {/* Lifted Bottom Tab Dock */}
+      {/* 3.H MODERNIZED BOTTOM TAB DOCK */}
       <View style={[styles.nav, { marginBottom: bottomInset }]}>
         {(["today", "train", "diet", "coach", "profile"] as TabId[]).map((t) => {
           const active = tab === t;
+          const iconColor = active ? COLORS.primary : COLORS.muted;
           return (
             <TouchableOpacity
               key={t}
               onPress={() => setTab(t)}
-              activeOpacity={0.75}
+              activeOpacity={0.78}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
               style={[styles.navItem, active && styles.navItemActive]}
             >
-              <Text style={{ color: active ? COLORS.primary : COLORS.muted, fontWeight: active ? "800" : "700", fontSize: 11, textTransform: "uppercase" }}>
+              <View style={[styles.navActiveBar, active && styles.navActiveBarVisible]} />
+              <Svg width={18} height={18} viewBox="0 0 24 24">
+                {t === "today" && (
+                  <Path
+                    d="M4 10.5L12 4l8 6.5V19a1 1 0 01-1 1h-4.5v-5.5h-5V20H5a1 1 0 01-1-1v-8.5z"
+                    stroke={iconColor}
+                    strokeWidth={1.9}
+                    strokeLinejoin="round"
+                    fill={active ? COLORS.primarySoft : "none"}
+                  />
+                )}
+                {t === "train" && (
+                  <>
+                    <Rect x={3} y={7.5} width={3.2} height={9} rx={1} stroke={iconColor} strokeWidth={1.8} fill={active ? iconColor : "none"} />
+                    <Rect x={17.8} y={7.5} width={3.2} height={9} rx={1} stroke={iconColor} strokeWidth={1.8} fill={active ? iconColor : "none"} />
+                    <Path d="M6.5 12h11" stroke={iconColor} strokeWidth={2.1} strokeLinecap="round" />
+                  </>
+                )}
+                {t === "diet" && (
+                  <Path
+                    d="M12 4c4.5 2.4 7 5.8 7 9.8a7 7 0 11-14 0C5 9.8 7.5 6.4 12 4zm0 5.5v8"
+                    stroke={iconColor}
+                    strokeWidth={1.85}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    fill={active ? COLORS.primarySoft : "none"}
+                  />
+                )}
+                {t === "coach" && (
+                  <Path
+                    d="M5 6a3 3 0 013-3h8a3 3 0 013 3v6.5a3 3 0 01-3 3h-4.8L7 19.5V15.5A3 3 0 015 12.5V6z"
+                    stroke={iconColor}
+                    strokeWidth={1.85}
+                    strokeLinejoin="round"
+                    fill={active ? COLORS.primarySoft : "none"}
+                  />
+                )}
+                {t === "profile" && (
+                  <>
+                    <Circle cx={12} cy={8} r={3.4} stroke={iconColor} strokeWidth={1.85} fill={active ? COLORS.primarySoft : "none"} />
+                    <Path d="M5.5 19.5c.4-3.4 3.1-5.5 6.5-5.5s6.1 2.1 6.5 5.5" stroke={iconColor} strokeWidth={1.85} strokeLinecap="round" fill="none" />
+                  </>
+                )}
+              </Svg>
+              <Text
+                style={{
+                  color: iconColor,
+                  fontWeight: active ? "800" : "600",
+                  fontSize: 10,
+                  marginTop: 2,
+                  letterSpacing: 0.3,
+                  textTransform: "uppercase",
+                }}
+              >
                 {translateText(appLanguage, `tab_${t}` as any)}
               </Text>
             </TouchableOpacity>
@@ -2433,7 +1922,7 @@ export const FitHubApp: React.FC = () => {
       {/* Workout Completion & Quick Feedback Modal */}
       <Modal visible={feedbackModalVisible} transparent animationType="slide" onRequestClose={() => setFeedbackModalVisible(false)}>
         <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "flex-end" }}>
-          <View style={[styles.card, { borderColor: COLORS.primary, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: bottomInset + 16, gap: 10 }]}>
+          <View style={[styles.sheetCard, { paddingBottom: bottomInset + 16, gap: 10 }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={[styles.title, { fontSize: 18 }]}>Log Weight Training Session</Text>
               <TouchableOpacity onPress={() => setFeedbackModalVisible(false)} style={{ padding: 6 }}>
@@ -2556,7 +2045,7 @@ export const FitHubApp: React.FC = () => {
       {/* Notifications Inbox Modal */}
       <Modal visible={notifInboxVisible} transparent animationType="slide" onRequestClose={() => setNotifInboxVisible(false)}>
         <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "flex-end" }}>
-          <View style={[styles.card, { borderColor: COLORS.primary, maxHeight: "80%", borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: bottomInset + 16 }]}>
+          <View style={[styles.sheetCard, { maxHeight: "80%", paddingBottom: bottomInset + 16 }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
               <Text style={[styles.title, { fontSize: 18 }]}>FitHub Alerts Inbox</Text>
               <TouchableOpacity onPress={() => setNotifInboxVisible(false)} style={{ minWidth: 36, minHeight: 36, alignItems: "center", justifyContent: "center" }}>
@@ -2597,7 +2086,7 @@ export const FitHubApp: React.FC = () => {
       {/* DPDP Self-Service JSON Export Modal (S2-04) */}
       <Modal visible={exportModalVisible} transparent animationType="slide" onRequestClose={() => setExportModalVisible(false)}>
         <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "flex-end" }}>
-          <View style={[styles.card, { borderColor: COLORS.primary, maxHeight: "82%", borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: bottomInset + 16, gap: 10 }]}>
+          <View style={[styles.sheetCard, { maxHeight: "82%", paddingBottom: bottomInset + 16, gap: 10 }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={[styles.title, { fontSize: 18 }]}>DPDP Data Export (JSON)</Text>
               <TouchableOpacity onPress={() => setExportModalVisible(false)} style={{ minWidth: 36, minHeight: 36, alignItems: "center", justifyContent: "center" }}>
@@ -2772,7 +2261,7 @@ export const FitHubApp: React.FC = () => {
       {/* Pro Paywall Modal */}
       <Modal visible={paywallVisible} transparent animationType="slide">
         <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "flex-end" }}>
-          <View style={[styles.card, { borderColor: COLORS.primary, borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: bottomInset + 16 }]}>
+          <View style={[styles.sheetCard, { paddingBottom: bottomInset + 16 }]}>
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
               <Text style={[styles.title, { fontSize: 18 }]}>Unlock FitHub Pro</Text>
               <TouchableOpacity onPress={() => setPaywallVisible(false)} style={{ minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center" }}>
@@ -2890,31 +2379,39 @@ export const FitHubApp: React.FC = () => {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.bg },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 18, paddingBottom: 14, borderBottomWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface },
-  brand: { color: COLORS.primary, fontSize: 22, fontWeight: "900" },
-  proPill: { backgroundColor: COLORS.violet, paddingHorizontal: 16, paddingVertical: 10, minHeight: 42, justifyContent: "center", borderRadius: 999 },
-  noticeBanner: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: "rgba(10, 132, 255, 0.35)" },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1, borderColor: COLORS.divider, backgroundColor: COLORS.surface, gap: 10 },
+  headerBrandCluster: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
+  brandMarkBox: { width: 32, height: 32, borderRadius: RADII.sm, backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: "rgba(10, 132, 255, 0.32)", alignItems: "center", justifyContent: "center" },
+  brand: { color: COLORS.text, fontSize: 18, fontWeight: "800", letterSpacing: -0.3 },
+  headerSubtitle: { color: COLORS.muted, fontSize: 11, fontWeight: "600", marginTop: 1 },
+  headerRightCluster: { flexDirection: "row", alignItems: "center", gap: 8 },
+  authMarkHero: { width: 46, height: 46, borderRadius: 14, backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: COLORS.heroBorder, alignItems: "center", justifyContent: "center" },
+  loginHeroHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 4 },
+  authErrorBox: { backgroundColor: COLORS.roseSoft, borderWidth: 1, borderColor: "rgba(225, 29, 72, 0.35)", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  bellBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.glassSurface, borderWidth: 1, borderColor: COLORS.glassBorder, alignItems: "center", justifyContent: "center" },
+  bellDot: { position: "absolute", top: 7, right: 8, width: 7, height: 7, borderRadius: 4, backgroundColor: COLORS.sky },
+  proPill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: COLORS.glassElevated, paddingHorizontal: 11, paddingVertical: 8, minHeight: 36, borderRadius: 999, borderWidth: 1, borderColor: "rgba(139, 92, 246, 0.38)" },
+  proPillMember: { borderColor: "rgba(16, 185, 129, 0.42)" },
+  tierIndicatorDot: { width: 6, height: 6, borderRadius: 3 },
+  proPillText: { color: COLORS.text, fontWeight: "700", fontSize: 11, letterSpacing: 0.4 },
+  noticeBanner: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: COLORS.heroBorder },
   scroll: { paddingHorizontal: 16, paddingTop: 14, gap: 14 },
-  card: { backgroundColor: COLORS.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: COLORS.border },
+  card: { backgroundColor: COLORS.glassSurface, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: COLORS.glassBorder },
+  sheetCard: { backgroundColor: COLORS.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 18, paddingTop: 16, borderTopWidth: 1, borderColor: COLORS.glassBorder },
   title: { color: COLORS.text, fontSize: 16, fontWeight: "800", marginBottom: 4 },
   muted: { color: COLORS.muted, fontSize: 12 },
-  chip: { backgroundColor: COLORS.surface, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, minHeight: 38, justifyContent: "center", borderWidth: 1, borderColor: COLORS.border },
+  chip: { backgroundColor: COLORS.surface, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, minHeight: 38, justifyContent: "center", borderWidth: 1, borderColor: COLORS.glassBorder },
   chipActive: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
   chipText: { color: COLORS.text, fontWeight: "700", fontSize: 12 },
-  input: { flex: 1, minHeight: 46, backgroundColor: COLORS.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, color: COLORS.text, borderWidth: 1, borderColor: COLORS.border },
+  input: { flex: 1, minHeight: 46, backgroundColor: COLORS.surface, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, color: COLORS.text, borderWidth: 1, borderColor: COLORS.glassBorder },
   btn: { backgroundColor: COLORS.emerald, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, minHeight: 46, justifyContent: "center" },
   primaryBtn: { backgroundColor: COLORS.primary, borderRadius: 999, minHeight: 50, alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
   primaryBtnText: { color: "#FFFFFF", fontWeight: "800", fontSize: 15 },
-  primaryBtnSmall: { backgroundColor: COLORS.primary, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, minHeight: 42, justifyContent: "center" },
-  outlineBtn: { borderWidth: 1.5, borderColor: COLORS.border, borderRadius: 999, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
-  macroPill: { flex: 1, backgroundColor: COLORS.surface, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: COLORS.border, alignItems: "center" },
-  baselineBanner: { backgroundColor: COLORS.surface, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: COLORS.border, marginTop: 4 },
-  readOnlyChip: { flex: 1, minWidth: 120, backgroundColor: COLORS.surface, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: COLORS.border, opacity: 0.92 },
-  readOnlyChipLabel: { color: COLORS.muted, fontSize: 10, fontWeight: "700", textTransform: "uppercase" },
-  readOnlyChipVal: { color: COLORS.text, fontSize: 13, fontWeight: "800", marginTop: 3, textTransform: "capitalize" },
-  readOnlyChipHint: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
-  heightRow: { marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
-  nav: { flexDirection: "row", alignItems: "center", marginHorizontal: 14, marginTop: 6, padding: 6, borderRadius: 18, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, gap: 4 },
-  navItem: { flex: 1, minHeight: 48, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingVertical: 8, paddingHorizontal: 4 },
-  navItemActive: { backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: "rgba(10, 132, 255, 0.45)" },
+  outlineBtn: { borderWidth: 1.5, borderColor: COLORS.glassBorder, borderRadius: 999, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: 18 },
+  baselineBanner: { backgroundColor: COLORS.surface, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: COLORS.glassBorder, marginTop: 4 },
+  nav: { flexDirection: "row", alignItems: "center", marginHorizontal: 14, marginTop: 6, paddingHorizontal: 6, paddingVertical: 5, borderRadius: 20, borderWidth: 1, borderColor: COLORS.glassBorder, backgroundColor: COLORS.surface, gap: 4 },
+  navItem: { flex: 1, minHeight: 50, borderRadius: 14, alignItems: "center", justifyContent: "center", paddingVertical: 5, paddingHorizontal: 4 },
+  navItemActive: { backgroundColor: COLORS.primarySoft },
+  navActiveBar: { position: "absolute", top: 0, width: 20, height: 2.5, borderRadius: 2, backgroundColor: "transparent" },
+  navActiveBarVisible: { backgroundColor: COLORS.primary },
 });

@@ -80,6 +80,7 @@ export const SearchableSelectModal: React.FC<Props> = ({
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 14) + 8 }]}>
+          <View style={styles.sheetHandle} />
           <View style={styles.headerRow}>
             <Text style={styles.title} numberOfLines={1}>
               {title}
@@ -198,13 +199,21 @@ const styles = StyleSheet.create({
   },
   sheet: {
     backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     paddingHorizontal: 18,
-    paddingTop: 16,
+    paddingTop: 10,
     maxHeight: "86%",
     borderTopWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.glassBorder,
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: COLORS.glassBorder,
+    alignSelf: "center",
+    marginBottom: 10,
   },
   headerRow: {
     flexDirection: "row",
@@ -266,13 +275,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: COLORS.card,
+    backgroundColor: COLORS.glassSurface,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     marginBottom: 6,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.glassBorder,
     minHeight: 52,
   },
   rowSelected: {
