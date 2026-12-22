@@ -8,7 +8,8 @@ import { DietTypeCode, FitnessLevelCode } from "../types/fithub";
 import { NotificationPrefsState } from "../utils/notificationLogic";
 import { formatHeightImperial, roundTo } from "../utils/units";
 import { AthleteScoreCard } from "./AthleteScoreCard";
-import { GlassPanel, SectionHeader } from "./DesignSystem";
+import { ToggleSwitch } from "./AppModalShell";
+import { AnimatedProgressBar, GlassPanel, SectionHeader } from "./DesignSystem";
 import { FadeSlideIn, PressableScale } from "./MotionPrimitives";
 
 interface Props {
@@ -219,7 +220,13 @@ export const ProfileTab: React.FC<Props> = ({
                 Used for BMR, BMI & daily macro targets
               </Text>
             </View>
-            <TouchableOpacity style={styles.smallPrimaryBtn} onPress={onOpenEditHeight}>
+            <TouchableOpacity
+              style={styles.smallPrimaryBtn}
+              hitSlop={TOUCH.a11yHitSlop}
+              accessibilityRole="button"
+              accessibilityLabel="Edit Height"
+              onPress={onOpenEditHeight}
+            >
               <Text style={styles.smallPrimaryBtnText}>Edit Height</Text>
             </TouchableOpacity>
           </View>
@@ -239,6 +246,10 @@ export const ProfileTab: React.FC<Props> = ({
                   return (
                     <TouchableOpacity
                       key={unit}
+                      hitSlop={TOUCH.a11yHitSlop}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Use ${unit.toUpperCase()} weight unit`}
                       onPress={() => onToggleWeightUnit(unit)}
                       style={[styles.unitPill, active && styles.unitPillActive]}
                     >
@@ -284,13 +295,23 @@ export const ProfileTab: React.FC<Props> = ({
 
           <View style={{ gap: 6 }}>
             <Text style={TYPOGRAPHY.microLabel}>Country / Region & Diet Preference</Text>
-            <TouchableOpacity onPress={onOpenCountryPicker} style={styles.selectorRow}>
+            <TouchableOpacity
+              onPress={onOpenCountryPicker}
+              accessibilityRole="button"
+              accessibilityLabel={`Country selector, selected ${formatCountryDisplay(country)}`}
+              style={styles.selectorRow}
+            >
               <Text style={styles.selectorVal} numberOfLines={1}>
                 {formatCountryDisplay(country)}
               </Text>
               <Text style={styles.selectorAction}>Change ▾</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={onOpenDietPicker} style={styles.selectorRow}>
+            <TouchableOpacity
+              onPress={onOpenDietPicker}
+              accessibilityRole="button"
+              accessibilityLabel={`Diet selector, selected ${formatDietDisplay(buildDietStoredValue(dietType, customDietNote))}`}
+              style={styles.selectorRow}
+            >
               <Text style={styles.selectorVal} numberOfLines={1}>
                 {formatDietDisplay(buildDietStoredValue(dietType, customDietNote))}
               </Text>
@@ -316,6 +337,9 @@ export const ProfileTab: React.FC<Props> = ({
                 return (
                   <TouchableOpacity
                     key={g}
+                    hitSlop={TOUCH.a11yHitSlop}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
                     onPress={() => onSelectPrimaryGoal(g)}
                     style={[styles.chip, active && styles.chipActive]}
                   >
@@ -336,6 +360,9 @@ export const ProfileTab: React.FC<Props> = ({
                 return (
                   <TouchableOpacity
                     key={lvl}
+                    hitSlop={TOUCH.a11yHitSlop}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
                     onPress={() => onSelectFitnessLevel(lvl)}
                     style={[styles.segmentPill, active && styles.segmentPillActive]}
                   >
@@ -349,16 +376,22 @@ export const ProfileTab: React.FC<Props> = ({
           </View>
 
           <View style={styles.stepperRow}>
-            <Text style={styles.rowBodyTitle}>Training days / week: {daysPerWeek}</Text>
+            <Text style={[styles.rowBodyTitle, TYPOGRAPHY.numericStat]}>Training days / week: {daysPerWeek}</Text>
             <View style={{ flexDirection: "row", gap: 6 }}>
               <TouchableOpacity
                 style={styles.stepCircle}
+                hitSlop={TOUCH.a11yHitSlop}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease training days per week"
                 onPress={() => onChangeDaysPerWeek(-1)}
               >
                 <Text style={styles.stepGlyph}>−</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.stepCircle}
+                hitSlop={TOUCH.a11yHitSlop}
+                accessibilityRole="button"
+                accessibilityLabel="Increase training days per week"
                 onPress={() => onChangeDaysPerWeek(1)}
               >
                 <Text style={styles.stepGlyph}>+</Text>
@@ -366,14 +399,14 @@ export const ProfileTab: React.FC<Props> = ({
             </View>
           </View>
 
-          <TouchableOpacity onPress={onToggleRemindersEnabled} style={styles.toggleRow}>
+          <View style={styles.toggleRow}>
             <Text style={styles.rowBodyTitle}>Training Reminders</Text>
-            <View style={[styles.statePill, remindersEnabled && styles.statePillOn]}>
-              <Text style={[styles.statePillText, remindersEnabled && { color: COLORS.emerald }]}>
-                {remindersEnabled ? "ON ✓" : "OFF"}
-              </Text>
-            </View>
-          </TouchableOpacity>
+            <ToggleSwitch
+              value={remindersEnabled}
+              onToggle={onToggleRemindersEnabled}
+              label="Training Reminders"
+            />
+          </View>
 
           <PressableScale
             style={[styles.primaryCta, busyAction && styles.disabledOpacity]}
@@ -413,9 +446,13 @@ export const ProfileTab: React.FC<Props> = ({
                     {String(challenge90.status).toUpperCase()}
                   </Text>
                 </View>
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${challengePct}%` }]} />
-                </View>
+                <AnimatedProgressBar
+                  valuePct={challengePct}
+                  color={COLORS.primary}
+                  trackColor={COLORS.card}
+                  height={6}
+                  label={`90 day challenge progress ${challengePct} percent`}
+                />
                 <Text style={[TYPOGRAPHY.meta, TYPOGRAPHY.numericStat]}>
                   Started {challenge90.start_date} · Workouts: {challenge90.completed_workout_days} · Rest: {challenge90.planned_rest_days_used} · Remaining: {challenge90.remaining_days} · Next milestone: Day {challenge90.next_milestone}
                 </Text>
@@ -528,17 +565,12 @@ export const ProfileTab: React.FC<Props> = ({
                   <Text style={TYPOGRAPHY.meta}>
                     {b.category_label} · {b.criteria_label}
                   </Text>
-                  <View style={styles.badgeTrack}>
-                    <View
-                      style={[
-                        styles.badgeFill,
-                        {
-                          width: `${Math.min(100, Number(b.progress_pct || 0))}%`,
-                          backgroundColor: b.earned ? COLORS.emerald : COLORS.primary,
-                        },
-                      ]}
-                    />
-                  </View>
+                  <AnimatedProgressBar
+                    valuePct={Math.min(100, Number(b.progress_pct || 0))}
+                    color={b.earned ? COLORS.emerald : COLORS.primary}
+                    trackColor={COLORS.surface}
+                    height={5}
+                  />
                   <Text style={[styles.badgeProgLabel, TYPOGRAPHY.numericStat]}>
                     {b.progress_value} / {b.target_value} ({b.progress_pct}%)
                   </Text>
@@ -555,7 +587,13 @@ export const ProfileTab: React.FC<Props> = ({
             kicker="ALERTS & SCHEDULE"
             title="Notifications & Quiet Hours"
             rightElement={
-              <TouchableOpacity style={styles.inboxBtn} onPress={onOpenNotificationsInbox}>
+              <TouchableOpacity
+                style={styles.inboxBtn}
+                hitSlop={TOUCH.a11yHitSlop}
+                accessibilityRole="button"
+                accessibilityLabel={`Open alerts inbox, ${notifData?.unread_count ?? 0} unread`}
+                onPress={onOpenNotificationsInbox}
+              >
                 <Text style={[styles.inboxBtnText, TYPOGRAPHY.numericStat]}>
                   Inbox ({notifData?.unread_count ?? 0})
                 </Text>
@@ -582,18 +620,17 @@ export const ProfileTab: React.FC<Props> = ({
               const enabled = Boolean(notifPrefs[key]);
               const isLast = idx === NOTIF_TOGGLES.length - 1;
               return (
-                <TouchableOpacity
+                <View
                   key={key}
-                  onPress={() => onUpdateNotifPref({ [key]: !enabled })}
                   style={[styles.notifSwitchRow, !isLast && styles.rowBorder]}
                 >
                   <Text style={styles.notifSwitchLabel}>{label}</Text>
-                  <View style={[styles.statePill, enabled && styles.statePillOn]}>
-                    <Text style={[styles.statePillText, enabled && { color: COLORS.emerald }]}>
-                      {enabled ? "ON" : "OFF"}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
+                  <ToggleSwitch
+                    value={enabled}
+                    onToggle={() => onUpdateNotifPref({ [key]: !enabled })}
+                    label={label}
+                  />
+                </View>
               );
             })}
           </View>
@@ -707,16 +744,16 @@ export const ProfileTab: React.FC<Props> = ({
             </Text>
           )}
 
-          <TouchableOpacity onPress={onToggleMlConsent} style={styles.toggleRow}>
+          <View style={styles.toggleRow}>
             <Text style={[styles.rowBodyTitle, { flex: 1, paddingRight: 8 }]}>
               Opt-In: Anonymized ML Model Training
             </Text>
-            <View style={[styles.statePill, mlTrainingConsent && styles.statePillOn]}>
-              <Text style={[styles.statePillText, mlTrainingConsent && { color: COLORS.emerald }]}>
-                {mlTrainingConsent ? "ON" : "OFF"}
-              </Text>
-            </View>
-          </TouchableOpacity>
+            <ToggleSwitch
+              value={mlTrainingConsent}
+              onToggle={onToggleMlConsent}
+              label="Opt-In Anonymized ML Model Training"
+            />
+          </View>
 
           <TouchableOpacity
             style={styles.outlineCtaPrimary}

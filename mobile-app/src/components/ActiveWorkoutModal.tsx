@@ -10,9 +10,12 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { COLORS } from "../theme/tokens";
+import { COLORS, RADII, SPACING, TOUCH } from "../theme/tokens";
 import { kgToLb, lbToKg, parseFiniteNumber, roundTo } from "../utils/units";
 import { computeReducedSetWeightKg } from "../utils/workoutRunner";
+import { PersonalRecordItem, findPersonalRecordLabel } from "../utils/exerciseGuidance";
+import { AnimatedProgressBar, MetricTile } from "./DesignSystem";
+import { ExerciseVisualSvg } from "./ExerciseVisualSvg";
 
 const DRAFT_KEY = "fithub_active_workout_draft";
 const SORE_MUSCLES = ["Chest", "Back", "Shoulders", "Quads", "Hamstrings", "Glutes", "Arms"];
@@ -30,6 +33,7 @@ interface Props {
   visible: boolean;
   session: any | null;
   weightUnit: "kg" | "lb";
+  personalRecords?: PersonalRecordItem[];
   busy?: boolean;
   onAdaptSession: (sessionId: string, mode: AdaptOption, excludedMuscles: string[]) => Promise<any>;
   onCompleteWorkout: (payload: {
@@ -51,6 +55,7 @@ export function ActiveWorkoutModal({
   visible,
   session: initialSession,
   weightUnit,
+  personalRecords = [],
   busy = false,
   onAdaptSession,
   onCompleteWorkout,
@@ -66,6 +71,7 @@ export function ActiveWorkoutModal({
   const [showFormGuide, setShowFormGuide] = useState(false);
   const [setLogs, setSetLogs] = useState<Record<string, LoggedSetDraft[]>>({});
   const [restRemaining, setRestRemaining] = useState<number>(0);
+  const [restTotal, setRestTotal] = useState<number>(75);
 
   // Pre-workout Adapt Session state
   const [adaptMode, setAdaptMode] = useState<AdaptOption>("standard");
@@ -194,7 +200,9 @@ export function ActiveWorkoutModal({
     const nextDone = !cur?.done;
     updateSetField(exId, setIdx, { done: nextDone });
     if (nextDone) {
-      setRestRemaining(Math.max(30, Number(exObj.rest_seconds || 75)));
+      const restSec = Math.max(30, Number(exObj.rest_seconds || 75));
+      setRestTotal(restSec);
+      setRestRemaining(restSec);
     }
   }
 
@@ -254,20 +262,30 @@ export function ActiveWorkoutModal({
       <View style={[styles.root, { paddingTop: topInset }]}>
         {/* Top Guided Player Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} disabled={busy} style={styles.closeBtn}>
+          <TouchableOpacity
+            onPress={onClose}
+            disabled={busy}
+            hitSlop={TOUCH.a11yHitSlop}
+            accessibilityRole="button"
+            accessibilityLabel="Close workout session"
+            style={styles.closeBtn}
+          >
             <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 16 }}>✕</Text>
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.kicker}>
               PHASE {phaseNum} OF 4 · {phase === "warmup" ? "DYNAMIC WARMUP" : phase === "working" ? "WORKING SETS (UN-TIMED FORM)" : phase === "cooldown" ? "ACTIVE COOLDOWN" : "COMPLETE & ADAPT"}
             </Text>
-            <Text style={styles.title} numberOfLines={1}>{session.focus_title}</Text>
+            <Text style={styles.title} numberOfLines={1} accessibilityRole="header">{session.focus_title}</Text>
           </View>
         </View>
 
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${(phaseNum / 4) * 100}%` }]} />
-        </View>
+        <AnimatedProgressBar
+          valuePct={(phaseNum / 4) * 100}
+          color={COLORS.emerald}
+          height={4}
+          label={`Workout phase ${phaseNum} of 4`}
+        />
 
         <ScrollView contentContainerStyle={[styles.scrollBody, { paddingBottom: bottomInset + 24 }]}>
           {!!errorText && (
@@ -370,34 +388,91 @@ export function ActiveWorkoutModal({
 
               {restRemaining > 0 && (
                 <View style={styles.restBanner}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: COLORS.amber, fontSize: 11, fontWeight: "800" }}>REST TIMER · FORM RECOVERY</Text>
-                    <Text style={[styles.statNum, { color: COLORS.text, fontSize: 22 }]}>{restRemaining}s</Text>
+                  <View style={styles.restTopLine}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: COLORS.amber, fontSize: 10, fontWeight: "800", letterSpacing: 0.7 }}>
+                        REST TIMER · FORM RECOVERY
+                      </Text>
+                      <Text style={[styles.statNum, { color: COLORS.text, fontSize: 24 }]} accessibilityLiveRegion="polite">
+                        {restRemaining}s
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={styles.chip}
+                      hitSlop={TOUCH.a11yHitSlop}
+                      accessibilityRole="button"
+                      accessibilityLabel="Subtract 15 seconds rest"
+                      onPress={() => setRestRemaining((r) => Math.max(5, r - 15))}
+                    >
+                      <Text style={[styles.statNum, { color: COLORS.text, fontSize: 11 }]}>-15s</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.chip}
+                      hitSlop={TOUCH.a11yHitSlop}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add 15 seconds rest"
+                      onPress={() => {
+                        setRestTotal((t) => Math.max(t, restRemaining + 15));
+                        setRestRemaining((r) => r + 15);
+                      }}
+                    >
+                      <Text style={[styles.statNum, { color: COLORS.text, fontSize: 11 }]}>+15s</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.chip}
+                      hitSlop={TOUCH.a11yHitSlop}
+                      accessibilityRole="button"
+                      accessibilityLabel="Skip rest timer"
+                      onPress={() => setRestRemaining(0)}
+                    >
+                      <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 11 }}>Skip</Text>
+                    </TouchableOpacity>
                   </View>
-                  <TouchableOpacity style={styles.chip} onPress={() => setRestRemaining((r) => r + 15)}>
-                    <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 11 }}>+15s</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.chip} onPress={() => setRestRemaining(0)}>
-                    <Text style={{ color: COLORS.emerald, fontWeight: "800", fontSize: 11 }}>Skip</Text>
-                  </TouchableOpacity>
+                  <AnimatedProgressBar
+                    valuePct={Math.min(100, Math.round((restRemaining / Math.max(1, restTotal)) * 100))}
+                    color={COLORS.amber}
+                    height={4}
+                    label={`Rest timer ${restRemaining} seconds remaining`}
+                  />
                 </View>
               )}
 
               <View style={styles.card}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: COLORS.primary, fontSize: 11, fontWeight: "800" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                  <ExerciseVisualSvg
+                    animationType={currentEx.animation_type}
+                    equipment={currentEx.equipment}
+                    primaryMuscle={currentEx.primary_muscle}
+                    size="lg"
+                  />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text style={{ color: COLORS.sky, fontSize: 10, fontWeight: "800", letterSpacing: 0.6 }}>
                       {currentEx.primary_muscle?.toUpperCase()} · {String(currentEx.equipment || "WEIGHT").toUpperCase()}
                     </Text>
                     <Text style={styles.sectionTitle}>{currentEx.name}</Text>
-                    <Text style={styles.muted}>{currentEx.load_guidance}</Text>
+                    {(() => {
+                      const prTxt = findPersonalRecordLabel(currentEx.name, personalRecords, weightUnit);
+                      return prTxt ? (
+                        <Text style={{ color: COLORS.amber, fontSize: 11, fontWeight: "800" }}>★ {prTxt}</Text>
+                      ) : null;
+                    })()}
                   </View>
-                  <TouchableOpacity style={styles.chip} onPress={() => setShowFormGuide((v) => !v)}>
+                  <TouchableOpacity
+                    style={styles.chip}
+                    hitSlop={TOUCH.a11yHitSlop}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: showFormGuide }}
+                    accessibilityLabel={showFormGuide ? "Hide form demonstration" : "Show form demonstration"}
+                    onPress={() => setShowFormGuide((v) => !v)}
+                  >
                     <Text style={{ color: COLORS.primary, fontWeight: "800", fontSize: 11 }}>
                       {showFormGuide ? "Hide Form" : "Form Demo"}
                     </Text>
                   </TouchableOpacity>
                 </View>
+                {!!currentEx.load_guidance && (
+                  <Text style={styles.muted}>{currentEx.load_guidance}</Text>
+                )}
 
                 {showFormGuide && (
                   <View style={styles.formGuideBox}>
@@ -475,6 +550,9 @@ export function ActiveWorkoutModal({
                       </View>
                       <TouchableOpacity
                         onPress={() => toggleSetDone(currentEx, sIdx)}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: row.done }}
+                        accessibilityLabel={`Set ${sIdx + 1}, ${dispWeight} ${weightUnit}, ${row.reps} reps`}
                         style={[styles.checkBtn, row.done && styles.checkBtnDone]}
                       >
                         <Text style={{ color: row.done ? "#032219" : COLORS.text, fontWeight: "900", fontSize: 13 }}>
@@ -485,6 +563,19 @@ export function ActiveWorkoutModal({
                   );
                 })}
               </View>
+
+              {exIdx < exercises.length - 1 && (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => setExIdx((i) => i + 1)}
+                  style={styles.upNextBar}
+                >
+                  <Text style={styles.upNextKicker}>UP NEXT</Text>
+                  <Text style={styles.upNextName} numberOfLines={1}>
+                    {exercises[exIdx + 1]?.name} · {exercises[exIdx + 1]?.sets} × {exercises[exIdx + 1]?.reps}
+                  </Text>
+                </TouchableOpacity>
+              )}
 
               <View style={{ flexDirection: "row", gap: 10 }}>
                 {exIdx > 0 && (
@@ -532,9 +623,15 @@ export function ActiveWorkoutModal({
           {phase === "complete" && (
             <View style={styles.card}>
               <Text style={styles.sectionTitle}>Session Summary & Feedback</Text>
-              <Text style={styles.muted}>
-                Completed sets: {totalCompletedSets} · Est. volume: {Math.round(weightUnit === "kg" ? totalVolumeKg : kgToLb(totalVolumeKg))} {weightUnit}
-              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <MetricTile label="Sets Done" value={String(totalCompletedSets)} accentColor={COLORS.emerald} />
+                <MetricTile
+                  label={`Vol (${weightUnit})`}
+                  value={String(Math.round(weightUnit === "kg" ? totalVolumeKg : kgToLb(totalVolumeKg)))}
+                  accentColor={COLORS.sky}
+                />
+                <MetricTile label="Duration" value={`${session.session_duration_min || 35}m`} accentColor={COLORS.text} />
+              </View>
 
               <Text style={styles.miniLbl}>COMPLETION STATUS</Text>
               <View style={styles.chipRow}>
@@ -641,14 +738,51 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
   bulletRow: { flexDirection: "row", gap: 8, alignItems: "flex-start" },
   restBanner: {
-    flexDirection: "row",
-    alignItems: "center",
     gap: 8,
-    backgroundColor: "rgba(245,158,11,0.12)",
+    backgroundColor: COLORS.amberSoft,
     borderWidth: 1,
     borderColor: COLORS.amber,
     borderRadius: 14,
     padding: 12,
+  },
+  restTopLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  restTrack: {
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: COLORS.surface,
+    overflow: "hidden",
+  },
+  restFill: {
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: COLORS.amber,
+  },
+  upNextBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: COLORS.glassSurface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS.glassBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  upNextKicker: {
+    color: COLORS.sky,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+  },
+  upNextName: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: "600",
+    flex: 1,
   },
   statNum: { fontWeight: "800", fontVariant: ["tabular-nums"] },
   formGuideBox: { backgroundColor: COLORS.surface, borderRadius: 12, padding: 10, gap: 4, borderWidth: 1, borderColor: COLORS.border },

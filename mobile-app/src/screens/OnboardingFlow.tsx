@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,7 +10,9 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, Path, Polygon, RadialGradient, Rect, Stop } from "react-native-svg";
-import { COLORS } from "../theme/tokens";
+import { COLORS, TOUCH, TYPOGRAPHY } from "../theme/tokens";
+import { AppModalShell } from "../components/AppModalShell";
+import { AnimatedProgressBar } from "../components/DesignSystem";
 import { COUNTRIES, formatCountryDisplay } from "../data/countries";
 import {
   DIET_OPTIONS,
@@ -859,19 +860,32 @@ export const OnboardingFlow: React.FC<Props> = ({
       <View style={[styles.stepHeader, { paddingTop: topInset }]}>
         <TouchableOpacity
           onPress={handleStepBack}
+          hitSlop={TOUCH.a11yHitSlop}
+          accessibilityRole="button"
+          accessibilityLabel="Previous step"
           disabled={step === 1 && mode === "existing_user_incomplete"}
           style={[styles.backCircle, step === 1 && mode === "existing_user_incomplete" && { opacity: 0.3 }]}
         >
           <Text style={{ color: COLORS.text, fontSize: 18, fontWeight: "800" }}>‹</Text>
         </TouchableOpacity>
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
+        <View style={{ flex: 1 }}>
+          <AnimatedProgressBar
+            valuePct={progressPct}
+            color={COLORS.primary}
+            trackColor={COLORS.surface}
+            height={6}
+            label={`Onboarding step ${step} of ${totalSteps}`}
+          />
         </View>
-        <Text style={styles.stepCount}>{step}/{totalSteps}</Text>
+        <Text style={[styles.stepCount, TYPOGRAPHY.numericStat]}>{step}/{totalSteps}</Text>
       </View>
 
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24, gap: 14 }}>
-        {!!localError && <Text style={{ color: COLORS.rose, fontSize: 13 }}>{localError}</Text>}
+        {!!localError && (
+          <Text accessibilityLiveRegion="polite" style={{ color: COLORS.rose, fontSize: 13 }}>
+            {localError}
+          </Text>
+        )}
 
         {step === 1 && (
           <View style={{ gap: 16 }}>
@@ -1252,47 +1266,52 @@ export const OnboardingFlow: React.FC<Props> = ({
       />
 
       {/* DOB Month / Year Modal */}
-      <Modal visible={dobPicker !== null} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { paddingBottom: bottomInset + 10 }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-              <Text style={{ color: COLORS.text, fontSize: 17, fontWeight: "800" }}>
-                Select Birth {dobPicker === "month" ? "Month" : "Year"}
-              </Text>
-              <TouchableOpacity onPress={() => setDobPicker(null)} style={{ padding: 8 }}>
-                <Text style={{ color: COLORS.muted, fontSize: 18, fontWeight: "700" }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={{ maxHeight: 280 }}>
-              {dobPicker === "month"
-                ? MONTHS.map((mName, idx) => (
-                    <TouchableOpacity
-                      key={mName}
-                      onPress={() => {
-                        setBirthMonth(idx + 1);
-                        setDobPicker(null);
-                      }}
-                      style={[styles.pickerRow, birthMonth === idx + 1 && styles.selectCardActive]}
-                    >
-                      <Text style={{ color: COLORS.text, fontWeight: "700" }}>{mName}</Text>
-                    </TouchableOpacity>
-                  ))
-                : YEARS.map((yr) => (
-                    <TouchableOpacity
-                      key={yr}
-                      onPress={() => {
-                        setBirthYear(yr);
-                        setDobPicker(null);
-                      }}
-                      style={[styles.pickerRow, birthYear === yr && styles.selectCardActive]}
-                    >
-                      <Text style={{ color: COLORS.text, fontWeight: "700" }}>{yr}</Text>
-                    </TouchableOpacity>
-                  ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+      <AppModalShell
+        visible={dobPicker !== null}
+        variant="sheet"
+        kicker="DATE OF BIRTH"
+        title={`Select Birth ${dobPicker === "month" ? "Month" : "Year"}`}
+        subtitle="Used once to personalize baseline metabolic & recovery ranges."
+        accentColor={COLORS.primary}
+        maxHeightPct="70%"
+        onClose={() => setDobPicker(null)}
+      >
+        <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+          {dobPicker === "month"
+            ? MONTHS.map((mName, idx) => {
+                const active = birthMonth === idx + 1;
+                return (
+                  <TouchableOpacity
+                    key={mName}
+                    onPress={() => {
+                      setBirthMonth(idx + 1);
+                      setDobPicker(null);
+                    }}
+                    style={[styles.pickerRow, active && styles.selectCardActive]}
+                  >
+                    <Text style={{ color: COLORS.text, fontWeight: "700", flex: 1 }}>{mName}</Text>
+                    {active && <Text style={{ color: COLORS.primary, fontWeight: "800" }}>✓</Text>}
+                  </TouchableOpacity>
+                );
+              })
+            : YEARS.map((yr) => {
+                const active = birthYear === yr;
+                return (
+                  <TouchableOpacity
+                    key={yr}
+                    onPress={() => {
+                      setBirthYear(yr);
+                      setDobPicker(null);
+                    }}
+                    style={[styles.pickerRow, active && styles.selectCardActive]}
+                  >
+                    <Text style={{ color: COLORS.text, fontWeight: "700", flex: 1 }}>{yr}</Text>
+                    {active && <Text style={{ color: COLORS.primary, fontWeight: "800" }}>✓</Text>}
+                  </TouchableOpacity>
+                );
+              })}
+        </ScrollView>
+      </AppModalShell>
     </View>
   );
 };
@@ -1346,7 +1365,5 @@ const styles = StyleSheet.create({
   tagChip: { backgroundColor: COLORS.surface, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, borderWidth: 1, borderColor: COLORS.border },
   showMoreBtn: { alignSelf: "center", marginTop: 14, borderRadius: 999, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 18, paddingVertical: 8 },
   textInput: { minHeight: 50, backgroundColor: COLORS.surface, borderRadius: 12, paddingHorizontal: 14, color: COLORS.text, borderWidth: 1, borderColor: COLORS.glassBorder, fontSize: 15 },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.78)", justifyContent: "flex-end" },
-  modalSheet: { backgroundColor: COLORS.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, borderTopWidth: 1, borderColor: COLORS.glassBorder },
-  pickerRow: { paddingVertical: 14, paddingHorizontal: 14, borderRadius: 10, marginBottom: 6, backgroundColor: COLORS.glassSurface },
+  pickerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 14, paddingHorizontal: 14, borderRadius: 12, marginBottom: 6, backgroundColor: COLORS.glassSurface, borderWidth: 1, borderColor: COLORS.glassBorder },
 });

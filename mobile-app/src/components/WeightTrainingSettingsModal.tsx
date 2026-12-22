@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COLORS } from "../theme/tokens";
+import { ExerciseVisualSvg } from "./ExerciseVisualSvg";
 import {
   DEFAULT_SESSION_DURATION_MIN,
   DEFAULT_WEIGHT_EQUIPMENT,
@@ -144,15 +145,33 @@ export function WeightTrainingSettingsModal({
                   onPress={() => setEquipment((prev) => toggleWeightEquipmentList(prev, eq.id))}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: active, disabled: saving }}
-                  style={[styles.selectCard, active && styles.selectCardActive]}
+                  style={[styles.selectCard, { gap: 12 }, active && styles.selectCardActive]}
                 >
-                  <View style={{ flex: 1, paddingRight: 8 }}>
+                  <ExerciseVisualSvg
+                    animationType={eq.id.includes("barbell") ? "squat" : eq.id.includes("machine") ? "row" : eq.id.includes("band") ? "hinge" : eq.id.includes("bodyweight") ? "plank" : "press"}
+                    equipment={eq.title}
+                    size="sm"
+                  />
+                  <View style={{ flex: 1 }}>
                     <Text style={styles.selectCardTitle}>{eq.title}</Text>
                     <Text style={styles.muted}>{eq.sub}</Text>
                   </View>
-                  <Text style={{ color: active ? COLORS.primary : COLORS.muted, fontWeight: "900", fontSize: 15 }}>
-                    {active ? "✓" : "+"}
-                  </Text>
+                  <View
+                    style={{
+                      width: 24,
+                      height: 24,
+                      borderRadius: 12,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: active ? COLORS.primary : COLORS.surface,
+                      borderWidth: 1,
+                      borderColor: active ? COLORS.primary : COLORS.glassBorder,
+                    }}
+                  >
+                    <Text style={{ color: active ? "#FFFFFF" : COLORS.muted, fontWeight: "900", fontSize: 12 }}>
+                      {active ? "✓" : "+"}
+                    </Text>
+                  </View>
                 </TouchableOpacity>
               );
             })}

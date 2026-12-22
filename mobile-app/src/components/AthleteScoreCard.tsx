@@ -1,7 +1,7 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { COLORS, RADII, SPACING, TYPOGRAPHY } from "../theme/tokens";
-import { GlassPanel } from "./DesignSystem";
+import { AnimatedProgressBar, GlassPanel } from "./DesignSystem";
 
 export interface AthleteScorePillar {
   id: string;
@@ -82,9 +82,13 @@ export const AthleteScoreCard: React.FC<AthleteScoreCardProps> = ({
                 <Text style={styles.pillarLabel}>{pillar.label}</Text>
                 <Text style={[styles.pillarVal, TYPOGRAPHY.numericStat]}>{pct}</Text>
               </View>
-              <View style={styles.track}>
-                <View style={[styles.fill, { width: `${pct}%`, backgroundColor: barColor }]} />
-              </View>
+              <AnimatedProgressBar
+                valuePct={pct}
+                color={barColor}
+                trackColor={COLORS.surface}
+                height={5}
+                label={`${pillar.label} score ${pct} out of 100`}
+              />
             </View>
           );
         })}

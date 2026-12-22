@@ -55,6 +55,7 @@ export const TOUCH = {
   minHeight: 44,
   compactHeight: 36,
   buttonHeight: 48,
+  a11yHitSlop: { top: 8, bottom: 8, left: 8, right: 8 },
 } as const;
 
 export const TYPOGRAPHY = {

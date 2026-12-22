@@ -116,4 +116,31 @@ assert.ok(onboarding.includes("mlTrainingConsent"), "OnboardingFlow must include
 assert.ok(!onboarding.includes("\u{1F512}"), "OnboardingFlow must not render padlock emojis");
 assert.ok(onboarding.includes("inviteCode"), "OnboardingFlow signup must support private beta invitation code input");
 
+const appModalShell = fs.readFileSync(path.join(root, "src", "components", "AppModalShell.tsx"), "utf8");
+assert.ok(appModalShell.includes("export const AppModalShell"), "AppModalShell shared modal wrapper must exist");
+assert.ok(appModalShell.includes("export const ToggleSwitch"), "ToggleSwitch native animated control must exist");
+assert.ok(fs.existsSync(path.join(root, "src", "components", "ExerciseVisualSvg.tsx")), "ExerciseVisualSvg must exist");
+assert.ok(fs.existsSync(path.join(root, "src", "components", "ExerciseDetailModal.tsx")), "ExerciseDetailModal must exist");
+assert.ok(fs.existsSync(path.join(root, "src", "components", "WorkoutHistoryModal.tsx")), "WorkoutHistoryModal must exist");
+assert.ok(fs.existsSync(path.join(root, "src", "components", "FoodDetailModal.tsx")), "FoodDetailModal must exist");
+assert.ok(appScreen.includes("AppModalShell") && appScreen.includes("ToggleSwitch"), "FitHubApp must use shared AppModalShell and ToggleSwitch primitives");
+assert.ok(onboarding.includes("AppModalShell"), "OnboardingFlow DOB modal must use AppModalShell");
+assert.ok(trainTabScreen.includes("ExerciseDetailModal") && trainTabScreen.includes("WorkoutHistoryModal"), "TrainingTab must wire ExerciseDetailModal and WorkoutHistoryModal");
+assert.ok(activeModal.includes("ExerciseVisualSvg"), "ActiveWorkoutModal must render ExerciseVisualSvg");
+assert.ok(dietTabScreen.includes("FoodDetailModal"), "DietTab must wire FoodDetailModal");
+assert.ok(coachTabScreen.includes("renderFormattedMessage") && coachTabScreen.includes("THINKING"), "CoachTab must format responses and show thinking indicator");
+assert.ok(profileTabScreen.includes("ToggleSwitch"), "ProfileTab must use ToggleSwitch controls");
+assert.ok(wtModal.includes("ExerciseVisualSvg"), "WeightTrainingSettingsModal must display equipment visual icons");
+
+const designSystem = fs.readFileSync(path.join(root, "src", "components", "DesignSystem.tsx"), "utf8");
+const motionPrimitives = fs.readFileSync(path.join(root, "src", "components", "MotionPrimitives.tsx"), "utf8");
+const themeTokens = fs.readFileSync(path.join(root, "src", "theme", "tokens.ts"), "utf8");
+assert.ok(designSystem.includes("export const AnimatedProgressBar"), "DesignSystem must provide native-driver AnimatedProgressBar");
+assert.ok(designSystem.includes("importantForAccessibility"), "LoadingSkeleton must hide decorative pulse from TalkBack");
+assert.ok(motionPrimitives.includes("useAppActive"), "MotionPrimitives must pause background animations when app is inactive");
+assert.ok(themeTokens.includes("a11yHitSlop"), "Tokens must define accessible touch hitSlop");
+assert.ok(appModalShell.includes("accessibilityViewIsModal"), "AppModalShell must scope TalkBack focus to active modals");
+assert.ok(activeModal.includes('accessibilityLiveRegion="polite"'), "ActiveWorkoutModal must announce rest countdown changes politely");
+assert.ok(coachTabScreen.includes('accessibilityLiveRegion="polite"'), "CoachTab must announce thinking state politely");
+
 console.log("FitHub iOS/Android & SQL config checks passed!");

@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Defs, LinearGradient, Stop } from "react-native-svg";
 import { COLORS, RADII, SPACING, TYPOGRAPHY } from "../theme/tokens";
+import { AnimatedProgressBar } from "./DesignSystem";
 import { useReducedMotion } from "./MotionPrimitives";
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -170,14 +171,13 @@ export const CalorieMacroRingSvg: React.FC<Props> = ({
                   {m.val}
                   <Text style={styles.macroTarget}>/{m.tgt}g</Text>
                 </Text>
-                <View style={styles.macroBarTrack}>
-                  <View
-                    style={[
-                      styles.macroBarFill,
-                      { width: `${fillPct}%`, backgroundColor: m.color },
-                    ]}
-                  />
-                </View>
+                <AnimatedProgressBar
+                  valuePct={fillPct}
+                  color={m.color}
+                  trackColor={COLORS.card}
+                  height={5}
+                  label={`${m.label} ${m.val} of ${m.tgt} grams`}
+                />
               </View>
             );
           })}

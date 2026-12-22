@@ -1,8 +1,8 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Animated, Easing, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { COLORS, RADII, SPACING, TYPOGRAPHY } from "../theme/tokens";
-import { useReducedMotion } from "./MotionPrimitives";
+import { useAppActive, useReducedMotion } from "./MotionPrimitives";
 
 interface GlassPanelProps {
   children: React.ReactNode;
@@ -110,10 +110,11 @@ export const LoadingSkeleton: React.FC<LoadingSkeletonProps> = ({
   style,
 }) => {
   const reducedMotion = useReducedMotion();
+  const appActive = useAppActive();
   const pulse = useRef(new Animated.Value(0.45)).current;
 
   useEffect(() => {
-    if (reducedMotion) {
+    if (reducedMotion || !appActive) {
       pulse.setValue(0.55);
       return;
     }
@@ -135,10 +136,12 @@ export const LoadingSkeleton: React.FC<LoadingSkeletonProps> = ({
     );
     loop.start();
     return () => loop.stop();
-  }, [pulse, reducedMotion]);
+  }, [pulse, reducedMotion, appActive]);
 
   return (
     <Animated.View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={[
         {
           height,
@@ -150,6 +153,88 @@ export const LoadingSkeleton: React.FC<LoadingSkeletonProps> = ({
         style,
       ]}
     />
+  );
+};
+
+interface AnimatedProgressBarProps {
+  valuePct: number;
+  color?: string;
+  trackColor?: string;
+  height?: number;
+  label?: string;
+}
+
+export const AnimatedProgressBar: React.FC<AnimatedProgressBarProps> = ({
+  valuePct,
+  color = COLORS.primary,
+  trackColor = COLORS.surface,
+  height = 6,
+  label,
+}) => {
+  const reducedMotion = useReducedMotion();
+  const clamped = Math.max(0, Math.min(100, Math.round(Number(valuePct || 0))));
+  const ratio = clamped / 100;
+  const [trackWidth, setTrackWidth] = useState(0);
+  const progress = useRef(new Animated.Value(ratio)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      progress.setValue(ratio);
+      return;
+    }
+    const anim = Animated.timing(progress, {
+      toValue: ratio,
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [ratio, progress, reducedMotion]);
+
+  const translateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-trackWidth / 2, 0],
+  });
+
+  return (
+    <View
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && Math.abs(w - trackWidth) > 0.5) setTrackWidth(w);
+      }}
+      accessible={Boolean(label)}
+      accessibilityRole="progressbar"
+      accessibilityLabel={label}
+      accessibilityValue={{ min: 0, max: 100, now: clamped }}
+      style={{
+        height,
+        borderRadius: RADII.pill,
+        backgroundColor: trackColor,
+        overflow: "hidden",
+      }}
+    >
+      {trackWidth > 0 ? (
+        <Animated.View
+          style={{
+            width: trackWidth,
+            height: "100%",
+            borderRadius: RADII.pill,
+            backgroundColor: color,
+            transform: [{ translateX }, { scaleX: progress }],
+          }}
+        />
+      ) : (
+        <View
+          style={{
+            width: `${clamped}%`,
+            height: "100%",
+            borderRadius: RADII.pill,
+            backgroundColor: color,
+          }}
+        />
+      )}
+    </View>
   );
 };
 

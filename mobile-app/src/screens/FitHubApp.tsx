@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Modal,
   ScrollView,
   Share,
   StyleSheet,
@@ -13,7 +12,7 @@ import {
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, Path, RadialGradient, Rect, Stop } from "react-native-svg";
-import { COLORS, RADII } from "../theme/tokens";
+import { COLORS, RADII, TOUCH, TYPOGRAPHY } from "../theme/tokens";
 import { ApiError, apiRequest, getStoredToken, setStoredToken } from "../services/api";
 import {
   AppLanguage,
@@ -29,7 +28,8 @@ import { TrainingTab } from "../components/TrainingTab";
 import { DietTab } from "../components/DietTab";
 import { CoachTab } from "../components/CoachTab";
 import { ProfileTab } from "../components/ProfileTab";
-import { GlassPanel, LoadingSkeleton } from "../components/DesignSystem";
+import { GlassPanel, LoadingSkeleton, MetricTile } from "../components/DesignSystem";
+import { AppModalShell, ToggleSwitch } from "../components/AppModalShell";
 import { PressableScale } from "../components/MotionPrimitives";
 import {
   WeightTrainingSettingsModal,
@@ -58,6 +58,7 @@ import {
   toggleTrainingCategorySelection,
 } from "../data/trainingCategories";
 import { PersonalRecordItem } from "../utils/exerciseGuidance";
+import { WorkoutHistoryEntry } from "../components/WorkoutHistoryModal";
 import {
   executeSessionBootstrap,
   shouldGenerateWorkoutPreview,
@@ -209,6 +210,7 @@ export const FitHubApp: React.FC = () => {
   const [activeWeightPlan, setActiveWeightPlan] = useState<any>(null);
   const [selectedPlanDayIdx, setSelectedPlanDayIdx] = useState<number>(1);
   const [personalRecords, setPersonalRecords] = useState<PersonalRecordItem[]>([]);
+  const [workoutHistory, setWorkoutHistory] = useState<WorkoutHistoryEntry[]>([]);
   const [mlReadiness, setMlReadiness] = useState<any>(null);
   const [personalizationConsent, setPersonalizationConsent] = useState<boolean>(true);
   const [mlTrainingConsent, setMlTrainingConsent] = useState<boolean>(false);
@@ -484,6 +486,7 @@ export const FitHubApp: React.FC = () => {
     setEatingOutData(eout);
     if (Array.isArray(fds?.foods)) setFoodResults(fds.foods.slice(0, 10));
     setPersonalRecords(Array.isArray(wh?.personal_records) ? wh.personal_records : []);
+    setWorkoutHistory(Array.isArray(wh?.history) ? wh.history : []);
     const resolvedPlan = wp || d?.active_weight_plan || null;
     setActiveWeightPlan(resolvedPlan);
     if (resolvedPlan?.sessions?.length) {
@@ -971,6 +974,7 @@ export const FitHubApp: React.FC = () => {
   }
 
   async function logFoodCatalogItem(item: any) {
+    const servings = Number(item?._overrideMultiplier ?? foodMultiplier) || 1;
     try {
       setBusyAction(true);
       await apiRequest("/api/v1/meals/log", {
@@ -978,7 +982,7 @@ export const FitHubApp: React.FC = () => {
         body: JSON.stringify({
           meal_slot: item.meal_slot_hint || "lunch",
           food_name: `${item.name} (${item.serving_label})`,
-          servings: foodMultiplier,
+          servings,
           calories_kcal: Number(item.calories_kcal || 0),
           protein_g: Number(item.protein_g || 0),
           carbs_g: Number(item.carbs_g || 0),
@@ -987,7 +991,7 @@ export const FitHubApp: React.FC = () => {
         }),
       });
       await refreshAll();
-      setNotice(`Logged ${foodMultiplier}× ${item.name}.`);
+      setNotice(`Logged ${servings}× ${item.name}.`);
     } catch (e: any) {
       setNotice(e?.message || "Could not log food.");
     } finally {
@@ -1437,7 +1441,7 @@ export const FitHubApp: React.FC = () => {
           <GlassPanel ambientGlow highlighted style={{ gap: 12, marginTop: 4 }}>
             <Text style={styles.title}>Sign In</Text>
             {!!authError && (
-              <View style={styles.authErrorBox}>
+              <View style={styles.authErrorBox} accessibilityLiveRegion="polite">
                 <Text style={{ color: COLORS.rose, fontSize: 12, fontWeight: "600" }}>{authError}</Text>
               </View>
             )}
@@ -1575,8 +1579,9 @@ export const FitHubApp: React.FC = () => {
           <TouchableOpacity
             onPress={() => setNotifInboxVisible(true)}
             activeOpacity={0.8}
+            hitSlop={TOUCH.a11yHitSlop}
             accessibilityRole="button"
-            accessibilityLabel="Open FitHub Alerts Inbox"
+            accessibilityLabel={`Open FitHub Alerts Inbox, ${unreadHeaderCount} unread`}
             style={styles.bellBtn}
           >
             <Svg width={17} height={17} viewBox="0 0 24 24">
@@ -1593,6 +1598,10 @@ export const FitHubApp: React.FC = () => {
           </TouchableOpacity>
 
           <TouchableOpacity
+            hitSlop={TOUCH.a11yHitSlop}
+            accessibilityRole="button"
+            accessibilityLabel={`Membership status ${tierLabel}`}
+            accessibilityHint="Opens membership tiers and Gym Member Pass redemption"
             style={[
               styles.proPill,
               dash.user.subscription_tier !== "free" && styles.proPillMember,
@@ -1615,7 +1624,13 @@ export const FitHubApp: React.FC = () => {
       </View>
 
       {!!notice && (
-        <TouchableOpacity onPress={() => setNotice("")} style={styles.noticeBanner}>
+        <TouchableOpacity
+          onPress={() => setNotice("")}
+          accessibilityRole="button"
+          accessibilityLabel={`Notice: ${notice}. Tap to dismiss`}
+          accessibilityLiveRegion="polite"
+          style={styles.noticeBanner}
+        >
           <Text style={{ color: COLORS.text, fontSize: 12, flex: 1 }}>{notice}</Text>
           <Text style={{ color: COLORS.muted, fontWeight: "800" }}>✕</Text>
         </TouchableOpacity>
@@ -1662,6 +1677,7 @@ export const FitHubApp: React.FC = () => {
             adaptMode={adaptMode}
             weightUnit={weightUnit}
             personalRecords={personalRecords}
+            workoutHistory={workoutHistory}
             onToggleTrainingType={(id) =>
               setSelectedTrainingTypes((prev) => toggleTrainingCategorySelection(prev, id))
             }
@@ -1729,6 +1745,8 @@ export const FitHubApp: React.FC = () => {
             busyAction={busyAction}
             onChangeCoachInput={setCoachInput}
             onSendCoachMessage={sendCoachMessage}
+            onOpenTrain={() => setTab("train")}
+            onOpenDiet={() => setTab("diet")}
           />
         )}
 
@@ -1822,6 +1840,7 @@ export const FitHubApp: React.FC = () => {
               activeOpacity={0.78}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
+              accessibilityLabel={`${translateText(appLanguage, `tab_${t}` as any)} tab`}
               style={[styles.navItem, active && styles.navItemActive]}
             >
               <View style={[styles.navActiveBar, active && styles.navActiveBarVisible]} />
@@ -1920,213 +1939,291 @@ export const FitHubApp: React.FC = () => {
       />
 
       {/* Workout Completion & Quick Feedback Modal */}
-      <Modal visible={feedbackModalVisible} transparent animationType="slide" onRequestClose={() => setFeedbackModalVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "flex-end" }}>
-          <View style={[styles.sheetCard, { paddingBottom: bottomInset + 16, gap: 10 }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={[styles.title, { fontSize: 18 }]}>Log Weight Training Session</Text>
-              <TouchableOpacity onPress={() => setFeedbackModalVisible(false)} style={{ padding: 6 }}>
-                <Text style={{ color: COLORS.muted, fontSize: 18, fontWeight: "700" }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.muted}>Quick optional feedback safely tunes future progression.</Text>
-
-            <Text style={styles.muted}>Completion</Text>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              {(["completed", "partial"] as const).map((st) => (
-                <TouchableOpacity key={st} onPress={() => setFbCompletionStatus(st)} style={[styles.chip, fbCompletionStatus === st && styles.chipActive]}>
-                  <Text style={{ color: fbCompletionStatus === st ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 12 }}>
+      <AppModalShell
+        visible={feedbackModalVisible}
+        variant="sheet"
+        kicker="WORKOUT LOGGING"
+        title="Log Weight Training Session"
+        subtitle="Quick optional feedback safely tunes future progression."
+        accentColor={COLORS.emerald}
+        onClose={() => setFeedbackModalVisible(false)}
+        footer={
+          <TouchableOpacity
+            style={[styles.primaryBtn, { opacity: busyAction ? 0.6 : 1 }]}
+            disabled={busyAction}
+            onPress={submitWorkoutWithFeedback}
+          >
+            <Text style={styles.primaryBtnText}>{busyAction ? "Saving..." : "Save Workout & Feedback"}</Text>
+          </TouchableOpacity>
+        }
+      >
+        <View style={{ gap: 6 }}>
+          <Text style={styles.modalFieldLabel}>COMPLETION STATUS</Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {(["completed", "partial"] as const).map((st) => {
+              const active = fbCompletionStatus === st;
+              return (
+                <TouchableOpacity
+                  key={st}
+                  onPress={() => setFbCompletionStatus(st)}
+                  style={[styles.chip, { flex: 1, alignItems: "center" }, active && styles.chipActive]}
+                >
+                  <Text style={{ color: active ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 12 }}>
                     {st === "completed" ? "Completed" : "Partially Completed"}
                   </Text>
                 </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={styles.muted}>Perceived Difficulty</Text>
-            <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
-              {([
-                ["too_easy", "Too Easy"],
-                ["appropriate", "Just Right"],
-                ["too_difficult", "Too Difficult"],
-              ] as const).map(([val, lbl]) => (
-                <TouchableOpacity key={val} onPress={() => setFbDifficulty(val)} style={[styles.chip, fbDifficulty === val && styles.chipActive]}>
-                  <Text style={{ color: fbDifficulty === val ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 12 }}>{lbl}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={styles.muted}>Working Load Used (optional kg)</Text>
-            <TextInput
-              value={fbWeightInput}
-              onChangeText={setFbWeightInput}
-              keyboardType="decimal-pad"
-              placeholder="e.g. 20 (optional)"
-              placeholderTextColor={COLORS.muted}
-              style={[styles.input, { flex: 0 }]}
-            />
-
-            <TouchableOpacity
-              onPress={() => setFbPainFlag((v) => !v)}
-              style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 }}
-            >
-              <Text style={{ color: fbPainFlag ? COLORS.rose : COLORS.text, fontWeight: "700" }}>
-                Report Pain / Discomfort (auto-substitutes exercise)
-              </Text>
-              <Text style={{ color: fbPainFlag ? COLORS.rose : COLORS.muted, fontWeight: "800" }}>
-                {fbPainFlag ? "YES" : "NO"}
-              </Text>
-            </TouchableOpacity>
-
-            <TextInput
-              value={fbNotes}
-              onChangeText={setFbNotes}
-              placeholder="Optional note (keep it short)"
-              placeholderTextColor={COLORS.muted}
-              maxLength={200}
-              style={[styles.input, { flex: 0 }]}
-            />
-
-            <TouchableOpacity style={[styles.primaryBtn, { opacity: busyAction ? 0.6 : 1 }]} disabled={busyAction} onPress={submitWorkoutWithFeedback}>
-              <Text style={styles.primaryBtnText}>{busyAction ? "Saving..." : "Save Workout & Feedback"}</Text>
-            </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
-      </Modal>
+
+        <View style={{ gap: 6 }}>
+          <Text style={styles.modalFieldLabel}>PERCEIVED DIFFICULTY</Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {([
+              ["too_easy", "Too Easy"],
+              ["appropriate", "Just Right"],
+              ["too_difficult", "Too Difficult"],
+            ] as const).map(([val, lbl]) => {
+              const active = fbDifficulty === val;
+              return (
+                <TouchableOpacity
+                  key={val}
+                  onPress={() => setFbDifficulty(val)}
+                  style={[styles.chip, { flex: 1, alignItems: "center" }, active && styles.chipActive]}
+                >
+                  <Text style={{ color: active ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 12 }}>{lbl}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={styles.modalFieldLabel}>WORKING LOAD USED (OPTIONAL KG)</Text>
+          <TextInput
+            value={fbWeightInput}
+            onChangeText={setFbWeightInput}
+            keyboardType="decimal-pad"
+            placeholder="e.g. 20 (optional)"
+            placeholderTextColor={COLORS.muted}
+            style={[styles.input, { flex: 0 }]}
+          />
+        </View>
+
+        <View style={styles.modalSwitchRow}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={{ color: fbPainFlag ? COLORS.rose : COLORS.text, fontWeight: "700", fontSize: 13 }}>
+              Report Pain / Discomfort
+            </Text>
+            <Text style={styles.muted}>Automatically substitutes the exercise on next generation</Text>
+          </View>
+          <ToggleSwitch
+            value={fbPainFlag}
+            onToggle={() => setFbPainFlag((v) => !v)}
+            label="Report Pain or Discomfort"
+          />
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={styles.modalFieldLabel}>SESSION NOTE</Text>
+          <TextInput
+            value={fbNotes}
+            onChangeText={setFbNotes}
+            placeholder="Optional note (keep it short)"
+            placeholderTextColor={COLORS.muted}
+            maxLength={200}
+            style={[styles.input, { flex: 0 }]}
+          />
+        </View>
+      </AppModalShell>
 
       {/* Confirm Account Deletion Modal */}
-      <Modal visible={deleteConfirmVisible} transparent animationType="fade" onRequestClose={() => setDeleteConfirmVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "center", padding: 20 }}>
-          <View style={[styles.card, { borderColor: COLORS.rose, gap: 12 }]}>
-            <Text style={[styles.title, { color: COLORS.rose }]}>Delete Account Permanently?</Text>
-            <Text style={styles.muted}>
-              This removes your FitHub account, workout plans, logs, and excludes future data from model readiness cohorts. This cannot be undone.
-            </Text>
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setDeleteConfirmVisible(false)}>
-                <Text style={{ color: COLORS.text, fontWeight: "700" }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.primaryBtn, { flex: 1, backgroundColor: COLORS.rose }]} onPress={handleDeleteOwnAccount} disabled={busyAction}>
-                <Text style={styles.primaryBtnText}>Confirm Delete</Text>
-              </TouchableOpacity>
-            </View>
+      <AppModalShell
+        visible={deleteConfirmVisible}
+        variant="dialog"
+        kicker="IRREVERSIBLE ACTION"
+        title="Delete Account Permanently?"
+        accentColor={COLORS.rose}
+        onClose={() => setDeleteConfirmVisible(false)}
+        footer={
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setDeleteConfirmVisible(false)}>
+              <Text style={{ color: COLORS.text, fontWeight: "700" }}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.primaryBtn, { flex: 1, backgroundColor: COLORS.rose }]}
+              onPress={handleDeleteOwnAccount}
+              disabled={busyAction}
+            >
+              <Text style={styles.primaryBtnText}>Confirm Delete</Text>
+            </TouchableOpacity>
           </View>
+        }
+      >
+        <View style={styles.modalWarningBox}>
+          <Text style={{ color: COLORS.textSecondary, fontSize: 13, lineHeight: 19 }}>
+            This removes your FitHub account, workout plans, logs, and excludes future data from model readiness cohorts. This cannot be undone.
+          </Text>
         </View>
-      </Modal>
+      </AppModalShell>
 
       {/* Badge Detail Modal */}
-      <Modal visible={Boolean(selectedBadge)} transparent animationType="fade" onRequestClose={() => setSelectedBadge(null)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.78)", justifyContent: "center", padding: 20 }}>
-          {selectedBadge && (
-            <View style={[styles.card, { borderColor: selectedBadge.earned ? COLORS.emerald : COLORS.border, gap: 10 }]}>
-              <Text style={{ color: COLORS.primary, fontWeight: "800", fontSize: 11, textTransform: "uppercase" }}>
-                {selectedBadge.category_label} · {selectedBadge.tier}
-              </Text>
-              <Text style={[styles.title, { fontSize: 19 }]}>{selectedBadge.name}</Text>
-              <Text style={{ color: COLORS.text, fontSize: 13 }}>{selectedBadge.description}</Text>
-              <View style={styles.baselineBanner}>
-                <Text style={styles.muted}>Criteria: {selectedBadge.criteria_label}</Text>
-                <Text style={{ color: selectedBadge.earned ? COLORS.emerald : COLORS.text, fontWeight: "800", marginTop: 4 }}>
-                  {selectedBadge.earned
-                    ? `Earned on ${String(selectedBadge.earned_at || "").slice(0, 10)}`
-                    : `Progress: ${selectedBadge.progress_value} / ${selectedBadge.target_value} (${selectedBadge.progress_pct}%)`}
-                </Text>
-                {!!selectedBadge.source_event_id && (
-                  <Text style={[styles.muted, { marginTop: 2 }]}>Source event: {selectedBadge.source_event_id}</Text>
-                )}
+      <AppModalShell
+        visible={Boolean(selectedBadge)}
+        variant="dialog"
+        kicker={selectedBadge ? `${selectedBadge.category_label} · ${selectedBadge.tier}` : "ACHIEVEMENT"}
+        title={selectedBadge?.name || "Achievement Badge"}
+        accentColor={selectedBadge?.earned ? COLORS.emerald : COLORS.violet}
+        onClose={() => setSelectedBadge(null)}
+        footer={
+          <TouchableOpacity style={styles.primaryBtn} onPress={() => setSelectedBadge(null)}>
+            <Text style={styles.primaryBtnText}>Close</Text>
+          </TouchableOpacity>
+        }
+      >
+        {selectedBadge && (
+          <>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <View
+                style={[
+                  styles.badgeEmblemBox,
+                  selectedBadge.earned && { backgroundColor: COLORS.emeraldSoft, borderColor: "rgba(16, 185, 129, 0.45)" },
+                ]}
+              >
+                <Svg width={28} height={28} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M12 2.5L14.9 8.4L21.4 9.3L16.7 13.9L17.8 20.4L12 17.3L6.2 20.4L7.3 13.9L2.6 9.3L9.1 8.4L12 2.5Z"
+                    stroke={selectedBadge.earned ? COLORS.emerald : COLORS.violet}
+                    strokeWidth={1.9}
+                    strokeLinejoin="round"
+                  />
+                </Svg>
               </View>
-              <TouchableOpacity style={styles.primaryBtn} onPress={() => setSelectedBadge(null)}>
-                <Text style={styles.primaryBtnText}>Close</Text>
-              </TouchableOpacity>
+              <Text style={{ flex: 1, color: COLORS.textSecondary, fontSize: 13, lineHeight: 19 }}>
+                {selectedBadge.description}
+              </Text>
             </View>
-          )}
-        </View>
-      </Modal>
+
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <MetricTile
+                label="PROGRESS"
+                value={`${selectedBadge.progress_value} / ${selectedBadge.target_value}`}
+                accentColor={selectedBadge.earned ? COLORS.emerald : COLORS.text}
+                style={{ flex: 1 }}
+              />
+              <MetricTile
+                label="COMPLETION"
+                value={`${selectedBadge.progress_pct}%`}
+                accentColor={selectedBadge.earned ? COLORS.emerald : COLORS.primary}
+                style={{ flex: 1 }}
+              />
+            </View>
+
+            <View style={styles.baselineBanner}>
+              <Text style={styles.muted}>Criteria: {selectedBadge.criteria_label}</Text>
+              <Text style={{ color: selectedBadge.earned ? COLORS.emerald : COLORS.text, fontWeight: "800", marginTop: 4, fontSize: 12 }}>
+                {selectedBadge.earned
+                  ? `Earned on ${String(selectedBadge.earned_at || "").slice(0, 10)}`
+                  : `Keep progressing toward ${selectedBadge.target_value}`}
+              </Text>
+              {!!selectedBadge.source_event_id && (
+                <Text style={[styles.muted, { marginTop: 2 }]}>Source event: {selectedBadge.source_event_id}</Text>
+              )}
+            </View>
+          </>
+        )}
+      </AppModalShell>
 
       {/* Notifications Inbox Modal */}
-      <Modal visible={notifInboxVisible} transparent animationType="slide" onRequestClose={() => setNotifInboxVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "flex-end" }}>
-          <View style={[styles.sheetCard, { maxHeight: "80%", paddingBottom: bottomInset + 16 }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <Text style={[styles.title, { fontSize: 18 }]}>FitHub Alerts Inbox</Text>
-              <TouchableOpacity onPress={() => setNotifInboxVisible(false)} style={{ minWidth: 36, minHeight: 36, alignItems: "center", justifyContent: "center" }}>
-                <Text style={{ color: COLORS.muted, fontWeight: "700", fontSize: 18 }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={{ maxHeight: 380 }}>
-              {(notifData?.events || []).length === 0 ? (
-                <Text style={styles.muted}>No verified activity notifications yet. Complete workouts, unlock PRs, or turn on reminders.</Text>
-              ) : (
-                (notifData?.events || []).map((ev: any) => (
-                  <TouchableOpacity
-                    key={ev.id}
-                    onPress={() => openNotificationEvent(ev)}
-                    style={{
-                      paddingVertical: 10,
-                      borderBottomWidth: 1,
-                      borderColor: COLORS.border,
-                      opacity: ev.read_at ? 0.65 : 1,
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                      <Text style={{ color: COLORS.text, fontWeight: "800", flex: 1 }}>{ev.title}</Text>
-                      <Text style={{ color: COLORS.primary, fontSize: 10, fontWeight: "700" }}>{ev.delivery_status}</Text>
-                    </View>
-                    <Text style={styles.muted}>{ev.body}</Text>
-                    <Text style={{ color: COLORS.muted, fontSize: 10, marginTop: 3 }}>
-                      Tap to open {String(ev.deep_link_tab).toUpperCase()} tab {ev.read_at ? "· Read" : "· Unread"}
-                    </Text>
-                  </TouchableOpacity>
-                ))
-              )}
-            </ScrollView>
+      <AppModalShell
+        visible={notifInboxVisible}
+        variant="sheet"
+        kicker="ACTIVITY & REMINDERS"
+        title="FitHub Alerts Inbox"
+        subtitle={`${(notifData?.events || []).filter((ev: any) => !ev.read_at).length} unread alerts`}
+        accentColor={COLORS.sky}
+        maxHeightPct="82%"
+        onClose={() => setNotifInboxVisible(false)}
+      >
+        {(notifData?.events || []).length === 0 ? (
+          <View style={styles.baselineBanner}>
+            <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 13 }}>All caught up</Text>
+            <Text style={[styles.muted, { marginTop: 3 }]}>
+              No verified activity notifications yet. Complete workouts, unlock PRs, or turn on reminders.
+            </Text>
           </View>
-        </View>
-      </Modal>
+        ) : (
+          <View style={{ gap: 8 }}>
+            {(notifData?.events || []).map((ev: any) => (
+              <TouchableOpacity
+                key={ev.id}
+                onPress={() => openNotificationEvent(ev)}
+                style={[styles.inboxEventRow, !ev.read_at && styles.inboxEventRowUnread]}
+              >
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+                    {!ev.read_at && <View style={styles.unreadDot} />}
+                    <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 13, flex: 1 }} numberOfLines={1}>
+                      {ev.title}
+                    </Text>
+                  </View>
+                  <View style={styles.inboxStatusBadge}>
+                    <Text style={{ color: COLORS.primary, fontSize: 10, fontWeight: "800" }}>
+                      {String(ev.delivery_status || "SENT").toUpperCase()}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={{ color: COLORS.textSecondary, fontSize: 12, lineHeight: 17 }}>{ev.body}</Text>
+                <Text style={{ color: COLORS.muted, fontSize: 10, fontWeight: "600" }}>
+                  Tap to open {String(ev.deep_link_tab).toUpperCase()} tab · {ev.read_at ? "Read" : "Unread"}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+      </AppModalShell>
 
       {/* DPDP Self-Service JSON Export Modal (S2-04) */}
-      <Modal visible={exportModalVisible} transparent animationType="slide" onRequestClose={() => setExportModalVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "flex-end" }}>
-          <View style={[styles.sheetCard, { maxHeight: "82%", paddingBottom: bottomInset + 16, gap: 10 }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={[styles.title, { fontSize: 18 }]}>DPDP Data Export (JSON)</Text>
-              <TouchableOpacity onPress={() => setExportModalVisible(false)} style={{ minWidth: 36, minHeight: 36, alignItems: "center", justifyContent: "center" }}>
-                <Text style={{ color: COLORS.muted, fontWeight: "700", fontSize: 18 }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.muted}>
-              Includes your profile, plans, workout logs, meal logs, habits, badges, and challenge ledger. Passwords and secrets are excluded.
-            </Text>
-            <ScrollView style={{ maxHeight: 300, backgroundColor: COLORS.surface, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: COLORS.border }}>
-              <Text style={{ color: COLORS.text, fontSize: 11, fontFamily: "monospace" }}>{exportJsonText}</Text>
-            </ScrollView>
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              <TouchableOpacity
-                style={[styles.outlineBtn, { flex: 1 }]}
-                onPress={() => setExportModalVisible(false)}
-              >
-                <Text style={{ color: COLORS.text, fontWeight: "700" }}>Close</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.primaryBtn, { flex: 1 }]}
-                onPress={() => {
-                  Share.share({
-                    title: "FitHub Personal Data Export (JSON)",
-                    message: exportJsonText,
-                  }).catch(() => null);
-                }}
-              >
-                <Text style={styles.primaryBtnText}>Share / Save JSON</Text>
-              </TouchableOpacity>
-            </View>
+      <AppModalShell
+        visible={exportModalVisible}
+        variant="sheet"
+        kicker="PRIVACY & PORTABILITY"
+        title="DPDP Data Export (JSON)"
+        subtitle="Includes profile, plans, logs, habits, badges, and challenge ledger. Secrets excluded."
+        accentColor={COLORS.primary}
+        maxHeightPct="84%"
+        onClose={() => setExportModalVisible(false)}
+        footer={
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setExportModalVisible(false)}>
+              <Text style={{ color: COLORS.text, fontWeight: "700" }}>Close</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.primaryBtn, { flex: 1 }]}
+              onPress={() => {
+                Share.share({
+                  title: "FitHub Personal Data Export (JSON)",
+                  message: exportJsonText,
+                }).catch(() => null);
+              }}
+            >
+              <Text style={styles.primaryBtnText}>Share / Save JSON</Text>
+            </TouchableOpacity>
           </View>
-        </View>
-      </Modal>
+        }
+      >
+        <ScrollView style={{ maxHeight: 280, backgroundColor: COLORS.bg, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: COLORS.glassBorder }}>
+          <Text style={{ color: COLORS.textSecondary, fontSize: 11, fontFamily: "monospace" }}>{exportJsonText}</Text>
+        </ScrollView>
+      </AppModalShell>
 
       {/* Active 3-Phase Guided Workout Player (S1-02) */}
       <ActiveWorkoutModal
         visible={activeWorkoutVisible}
         session={activeWorkoutSession}
         weightUnit={weightUnit}
+        personalRecords={personalRecords}
         busy={busyAction}
         onAdaptSession={handleAdaptPlanSession}
         onCompleteWorkout={handleGuidedWorkoutComplete}
@@ -2146,233 +2243,248 @@ export const FitHubApp: React.FC = () => {
       />
 
       {/* Edit Height Modal (with explicit impact confirmation) */}
-      <Modal visible={heightModalVisible} transparent animationType="fade" onRequestClose={() => setHeightModalVisible(false)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.78)", justifyContent: "center", padding: 20 }}>
-          <View style={[styles.card, { borderColor: COLORS.primary, gap: 12 }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={[styles.title, { fontSize: 18, marginBottom: 0 }]}>
-                {heightConfirmStep ? "Confirm Height Update" : "Edit Height"}
-              </Text>
-              <TouchableOpacity
-                onPress={() => setHeightModalVisible(false)}
-                style={{ minWidth: 36, minHeight: 36, alignItems: "center", justifyContent: "center" }}
-              >
-                <Text style={{ color: COLORS.muted, fontWeight: "700", fontSize: 18 }}>✕</Text>
+      <AppModalShell
+        visible={heightModalVisible}
+        variant="dialog"
+        kicker="BODY MEASUREMENTS"
+        title={heightConfirmStep ? "Confirm Height Update" : "Edit Height"}
+        subtitle={!heightConfirmStep ? "Choose your unit and enter height between 100 and 240 cm." : undefined}
+        accentColor={COLORS.primary}
+        onClose={() => setHeightModalVisible(false)}
+        footer={
+          !heightConfirmStep ? (
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setHeightModalVisible(false)}>
+                <Text style={{ color: COLORS.text, fontWeight: "700" }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.primaryBtn, { flex: 1 }]} onPress={prepareHeightConfirmation}>
+                <Text style={styles.primaryBtnText}>Review Change</Text>
               </TouchableOpacity>
             </View>
-
-            {!heightConfirmStep ? (
-              <>
-                <Text style={styles.muted}>Choose your unit and enter your height between 100 and 240 cm.</Text>
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  {(["cm", "ft"] as const).map((unit) => (
-                    <TouchableOpacity
-                      key={unit}
-                      onPress={() => switchHeightEditUnit(unit)}
-                      style={[styles.chip, heightEditUnit === unit && styles.chipActive]}
-                    >
-                      <Text style={{ color: heightEditUnit === unit ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 12 }}>
-                        {unit === "cm" ? "CM" : "FT / IN"}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-
-                {heightEditUnit === "cm" ? (
-                  <View>
-                    <Text style={styles.muted}>Height (cm)</Text>
-                    <TextInput
-                      value={heightCmInput}
-                      onChangeText={handleHeightCmInputChange}
-                      keyboardType="decimal-pad"
-                      placeholder="170"
-                      placeholderTextColor={COLORS.muted}
-                      style={[styles.input, { flex: 0, marginTop: 6 }]}
-                    />
-                  </View>
-                ) : (
-                  <View style={{ flexDirection: "row", gap: 10 }}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.muted}>Feet</Text>
-                      <TextInput
-                        value={heightFtInput}
-                        onChangeText={(v) => handleHeightImperialInputChange(v, heightInInput)}
-                        keyboardType="number-pad"
-                        placeholder="5"
-                        placeholderTextColor={COLORS.muted}
-                        style={[styles.input, { flex: 0, marginTop: 6 }]}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.muted}>Inches</Text>
-                      <TextInput
-                        value={heightInInput}
-                        onChangeText={(v) => handleHeightImperialInputChange(heightFtInput, v)}
-                        keyboardType="decimal-pad"
-                        placeholder="7"
-                        placeholderTextColor={COLORS.muted}
-                        style={[styles.input, { flex: 0, marginTop: 6 }]}
-                      />
-                    </View>
-                  </View>
-                )}
-
-                {!!heightEditError && <Text style={{ color: COLORS.rose, fontSize: 12 }}>{heightEditError}</Text>}
-
-                <View style={{ flexDirection: "row", gap: 10, marginTop: 4 }}>
-                  <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setHeightModalVisible(false)}>
-                    <Text style={{ color: COLORS.text, fontWeight: "700" }}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={[styles.primaryBtn, { flex: 1 }]} onPress={prepareHeightConfirmation}>
-                    <Text style={styles.primaryBtnText}>Review Change</Text>
-                  </TouchableOpacity>
-                </View>
-              </>
-            ) : (
-              <>
-                <View style={styles.baselineBanner}>
-                  <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 13 }}>
-                    {roundTo(Number(dash?.profile?.height_cm || 170), 1)} cm ({formatHeightImperial(Number(dash?.profile?.height_cm || 170))})
-                    {" -> "}
-                    {canonicalHeightCm} cm ({formatHeightImperial(canonicalHeightCm)})
-                  </Text>
-                </View>
-                <Text style={styles.muted}>
-                  Updating your height recalculates your BMR, BMI, and daily calorie and macro targets. Your logged workouts and meal history will remain unchanged.
-                </Text>
-                {!!heightEditError && <Text style={{ color: COLORS.rose, fontSize: 12 }}>{heightEditError}</Text>}
-                <View style={{ flexDirection: "row", gap: 10, marginTop: 4 }}>
-                  <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setHeightConfirmStep(false)} disabled={busyAction}>
-                    <Text style={{ color: COLORS.text, fontWeight: "700" }}>Back</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setHeightModalVisible(false)} disabled={busyAction}>
-                    <Text style={{ color: COLORS.muted, fontWeight: "700" }}>Cancel</Text>
-                  </TouchableOpacity>
-                </View>
-                <TouchableOpacity style={[styles.primaryBtn, { opacity: busyAction ? 0.6 : 1 }]} onPress={confirmSaveHeight} disabled={busyAction}>
-                  <Text style={styles.primaryBtnText}>{busyAction ? "Saving..." : "Confirm & Save Height"}</Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
-
-      {/* Pro Paywall Modal */}
-      <Modal visible={paywallVisible} transparent animationType="slide">
-        <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.8)", justifyContent: "flex-end" }}>
-          <View style={[styles.sheetCard, { paddingBottom: bottomInset + 16 }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <Text style={[styles.title, { fontSize: 18 }]}>Unlock FitHub Pro</Text>
-              <TouchableOpacity onPress={() => setPaywallVisible(false)} style={{ minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center" }}>
-                <Text style={{ color: COLORS.muted, fontWeight: "700", fontSize: 18 }}>✕</Text>
+          ) : (
+            <View style={{ gap: 8 }}>
+              <TouchableOpacity style={[styles.primaryBtn, { opacity: busyAction ? 0.6 : 1 }]} onPress={confirmSaveHeight} disabled={busyAction}>
+                <Text style={styles.primaryBtnText}>{busyAction ? "Saving..." : "Confirm & Save Height"}</Text>
               </TouchableOpacity>
-            </View>
-            {!!payError && <Text style={{ color: COLORS.rose, fontSize: 12, marginBottom: 6 }}>{payError}</Text>}
-            {plans.map((pl) => {
-              const active = selectedPlanId === pl.id;
-              const priceLabel = pl.price_inr > 0 ? `₹${pl.price_inr}/${pl.billing_cycle === "annual" ? "yr" : "mo"}` : "₹0 Free";
-              return (
-                <TouchableOpacity
-                  key={pl.id}
-                  onPress={() => setSelectedPlanId(pl.id)}
-                  style={{
-                    padding: 12,
-                    backgroundColor: COLORS.surface,
-                    borderRadius: 12,
-                    marginTop: 8,
-                    borderWidth: 1.5,
-                    borderColor: active ? COLORS.primary : COLORS.border,
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                  }}
-                >
-                  <View>
-                    <Text style={{ color: COLORS.text, fontWeight: "700" }}>{pl.name}</Text>
-                    <Text style={styles.muted}>{pl.billing_cycle === "annual" ? "Yearly auto-debit (save 7%)" : pl.billing_cycle === "monthly" ? "Monthly auto-debit" : "Basic access"}</Text>
-                  </View>
-                  <Text style={{ color: COLORS.emerald, fontWeight: "800" }}>{priceLabel}</Text>
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setHeightConfirmStep(false)} disabled={busyAction}>
+                  <Text style={{ color: COLORS.text, fontWeight: "700" }}>Back</Text>
                 </TouchableOpacity>
-              );
-            })}
+                <TouchableOpacity style={[styles.outlineBtn, { flex: 1 }]} onPress={() => setHeightModalVisible(false)} disabled={busyAction}>
+                  <Text style={{ color: COLORS.muted, fontWeight: "700" }}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )
+        }
+      >
+        {!heightConfirmStep ? (
+          <>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {(["cm", "ft"] as const).map((unit) => {
+                const active = heightEditUnit === unit;
+                return (
+                  <TouchableOpacity
+                    key={unit}
+                    onPress={() => switchHeightEditUnit(unit)}
+                    style={[styles.chip, { flex: 1, alignItems: "center" }, active && styles.chipActive]}
+                  >
+                    <Text style={{ color: active ? "#032219" : COLORS.text, fontWeight: "800", fontSize: 12 }}>
+                      {unit === "cm" ? "CM" : "FT / IN"}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
 
-            {selectedPlanId !== "plan-free" && (
-              <View style={{ marginTop: 12, gap: 8 }}>
-                <View style={{ flexDirection: "row", gap: 6 }}>
-                  {([
-                    ["upi_autopay", "UPI AutoPay"],
-                    ["card", "Card Mandate"],
-                    ["netbanking", "NetBanking"],
-                  ] as ["upi_autopay" | "card" | "netbanking", string][]).map(([mId, mLabel]) => (
-                    <TouchableOpacity key={mId} onPress={() => setPayMethod(mId)} style={[styles.chip, payMethod === mId && styles.chipActive]}>
-                      <Text style={{ color: payMethod === mId ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 11 }}>{mLabel}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
+            {heightEditUnit === "cm" ? (
+              <View style={{ gap: 6 }}>
+                <Text style={styles.modalFieldLabel}>HEIGHT (CM)</Text>
                 <TextInput
-                  value={payerHandle}
-                  onChangeText={setPayerHandle}
-                  placeholder="UPI ID (e.g. name@okaxis) or Bank Ref"
+                  value={heightCmInput}
+                  onChangeText={handleHeightCmInputChange}
+                  keyboardType="decimal-pad"
+                  placeholder="170"
                   placeholderTextColor={COLORS.muted}
                   style={[styles.input, { flex: 0 }]}
                 />
-                <TouchableOpacity onPress={() => setAutoDebitConsent((v) => !v)} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <Text style={{ color: autoDebitConsent ? COLORS.emerald : COLORS.muted, fontWeight: "700", fontSize: 12 }}>
-                    {autoDebitConsent ? "☑" : "☐"} Authorize recurring auto-debit to FitHub Merchant Account
-                  </Text>
-                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                <View style={{ flex: 1, gap: 6 }}>
+                  <Text style={styles.modalFieldLabel}>FEET</Text>
+                  <TextInput
+                    value={heightFtInput}
+                    onChangeText={(v) => handleHeightImperialInputChange(v, heightInInput)}
+                    keyboardType="number-pad"
+                    placeholder="5"
+                    placeholderTextColor={COLORS.muted}
+                    style={[styles.input, { flex: 0 }]}
+                  />
+                </View>
+                <View style={{ flex: 1, gap: 6 }}>
+                  <Text style={styles.modalFieldLabel}>INCHES</Text>
+                  <TextInput
+                    value={heightInInput}
+                    onChangeText={(v) => handleHeightImperialInputChange(heightFtInput, v)}
+                    keyboardType="decimal-pad"
+                    placeholder="7"
+                    placeholderTextColor={COLORS.muted}
+                    style={[styles.input, { flex: 0 }]}
+                  />
+                </View>
               </View>
             )}
 
-            {selectedPlanId !== "plan-free" && !paymentsEnabled && (
-              <View style={{ marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border }}>
-                <Text style={{ color: COLORS.amber, fontWeight: "700", fontSize: 12 }}>
-                  Private Testing Mode: Paid checkout is disabled. Use Keep Free Plan or claim a Gym Member Pass below.
-                </Text>
-              </View>
-            )}
-
-            <TouchableOpacity
-              style={[
-                styles.primaryBtn,
-                { marginTop: 14, opacity: paying || (selectedPlanId !== "plan-free" && !paymentsEnabled) ? 0.55 : 1 },
-              ]}
-              disabled={paying || (selectedPlanId !== "plan-free" && !paymentsEnabled)}
-              onPress={completeAutoDebitCheckout}
-            >
-              <Text style={styles.primaryBtnText}>
-                {selectedPlanId === "plan-free"
-                  ? "Keep Free Plan"
-                  : !paymentsEnabled
-                  ? "Payments Disabled in Private Beta"
-                  : paying
-                  ? "Processing Mandate..."
-                  : selectedPlanId === "plan-pro-monthly"
-                  ? "Start Auto-Debit ₹99/month"
-                  : "Start Auto-Debit ₹1,099/year"}
+            {!!heightEditError && <Text style={{ color: COLORS.rose, fontSize: 12, fontWeight: "700" }}>{heightEditError}</Text>}
+          </>
+        ) : (
+          <>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <MetricTile
+                label="CURRENT"
+                value={`${roundTo(Number(dash?.profile?.height_cm || 170), 1)} cm`}
+                style={{ flex: 1 }}
+              />
+              <MetricTile
+                label="NEW HEIGHT"
+                value={`${canonicalHeightCm} cm`}
+                accentColor={COLORS.emerald}
+                style={{ flex: 1 }}
+              />
+            </View>
+            <View style={styles.baselineBanner}>
+              <Text style={{ color: COLORS.text, fontWeight: "700", fontSize: 12 }}>
+                {formatHeightImperial(Number(dash?.profile?.height_cm || 170))} → {formatHeightImperial(canonicalHeightCm)}
               </Text>
-            </TouchableOpacity>
+              <Text style={[styles.muted, { marginTop: 4 }]}>
+                Updating your height recalculates your BMR, BMI, and daily calorie and macro targets. Your logged workouts and meal history remain unchanged.
+              </Text>
+            </View>
+            {!!heightEditError && <Text style={{ color: COLORS.rose, fontSize: 12, fontWeight: "700" }}>{heightEditError}</Text>}
+          </>
+        )}
+      </AppModalShell>
 
-            <View style={{ marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderColor: COLORS.border, gap: 6 }}>
-              <Text style={styles.muted}>Have a Gym Member Code? (₹0 Paid by Gym)</Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <TextInput
-                  value={gymCodeInput}
-                  onChangeText={setGymCodeInput}
-                  autoCapitalize="characters"
-                  placeholder="Enter Gym Member Pass Code"
-                  placeholderTextColor={COLORS.muted}
-                  style={styles.input}
-                />
-                <TouchableOpacity style={styles.btn} onPress={() => redeemGymCode(true)}>
-                  <Text style={{ color: "#032219", fontWeight: "700" }}>Claim</Text>
+      {/* Pro Paywall Modal */}
+      <AppModalShell
+        visible={paywallVisible}
+        variant="sheet"
+        kicker="MEMBERSHIP & GYM PASS"
+        title="Unlock FitHub Pro"
+        subtitle="Select a membership tier or claim an institutional Gym Member Pass."
+        accentColor={COLORS.violet}
+        maxHeightPct="88%"
+        onClose={() => setPaywallVisible(false)}
+      >
+        {!!payError && (
+          <View style={styles.authErrorBox}>
+            <Text style={{ color: COLORS.rose, fontSize: 12, fontWeight: "700" }}>{payError}</Text>
+          </View>
+        )}
+
+        <View style={{ gap: 8 }}>
+          {plans.map((pl) => {
+            const active = selectedPlanId === pl.id;
+            const priceLabel = pl.price_inr > 0 ? `₹${pl.price_inr}/${pl.billing_cycle === "annual" ? "yr" : "mo"}` : "₹0 Free";
+            return (
+              <TouchableOpacity
+                key={pl.id}
+                onPress={() => setSelectedPlanId(pl.id)}
+                style={[styles.planOptionCard, active && styles.planOptionCardActive]}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={{ color: COLORS.text, fontWeight: "800", fontSize: 14 }}>{pl.name}</Text>
+                  <Text style={styles.muted}>
+                    {pl.billing_cycle === "annual" ? "Yearly auto-debit (save 7%)" : pl.billing_cycle === "monthly" ? "Monthly auto-debit" : "Basic access"}
+                  </Text>
+                </View>
+                <Text style={{ color: active ? COLORS.emerald : COLORS.text, fontWeight: "800", fontSize: 14 }}>{priceLabel}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {selectedPlanId !== "plan-free" && (
+          <View style={{ gap: 10 }}>
+            <Text style={styles.modalFieldLabel}>PAYMENT METHOD</Text>
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              {([
+                ["upi_autopay", "UPI AutoPay"],
+                ["card", "Card Mandate"],
+                ["netbanking", "NetBanking"],
+              ] as ["upi_autopay" | "card" | "netbanking", string][]).map(([mId, mLabel]) => (
+                <TouchableOpacity key={mId} onPress={() => setPayMethod(mId)} style={[styles.chip, { flex: 1, alignItems: "center" }, payMethod === mId && styles.chipActive]}>
+                  <Text style={{ color: payMethod === mId ? "#032219" : COLORS.text, fontWeight: "700", fontSize: 11 }}>{mLabel}</Text>
                 </TouchableOpacity>
-              </View>
+              ))}
+            </View>
+            <TextInput
+              value={payerHandle}
+              onChangeText={setPayerHandle}
+              placeholder="UPI ID (e.g. name@okaxis) or Bank Ref"
+              placeholderTextColor={COLORS.muted}
+              style={[styles.input, { flex: 0 }]}
+            />
+            <View style={styles.modalSwitchRow}>
+              <Text style={{ color: COLORS.textSecondary, fontWeight: "700", fontSize: 12, flex: 1 }}>
+                Authorize recurring auto-debit to FitHub Merchant Account
+              </Text>
+              <ToggleSwitch
+                value={autoDebitConsent}
+                onToggle={() => setAutoDebitConsent((v) => !v)}
+                label="Authorize recurring auto-debit"
+              />
             </View>
           </View>
+        )}
+
+        {selectedPlanId !== "plan-free" && !paymentsEnabled && (
+          <View style={styles.baselineBanner}>
+            <Text style={{ color: COLORS.amber, fontWeight: "700", fontSize: 12 }}>
+              Private Testing Mode: Paid checkout is disabled. Use Keep Free Plan or claim a Gym Member Pass below.
+            </Text>
+          </View>
+        )}
+
+        <TouchableOpacity
+          style={[
+            styles.primaryBtn,
+            { opacity: paying || (selectedPlanId !== "plan-free" && !paymentsEnabled) ? 0.55 : 1 },
+          ]}
+          disabled={paying || (selectedPlanId !== "plan-free" && !paymentsEnabled)}
+          onPress={completeAutoDebitCheckout}
+        >
+          <Text style={styles.primaryBtnText}>
+            {selectedPlanId === "plan-free"
+              ? "Keep Free Plan"
+              : !paymentsEnabled
+              ? "Payments Disabled in Private Beta"
+              : paying
+              ? "Processing Mandate..."
+              : selectedPlanId === "plan-pro-monthly"
+              ? "Start Auto-Debit ₹99/month"
+              : "Start Auto-Debit ₹1,099/year"}
+          </Text>
+        </TouchableOpacity>
+
+        <View style={{ paddingTop: 10, borderTopWidth: 1, borderColor: COLORS.divider, gap: 8 }}>
+          <Text style={styles.modalFieldLabel}>HAVE A GYM MEMBER CODE? (₹0 PAID BY GYM)</Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <TextInput
+              value={gymCodeInput}
+              onChangeText={setGymCodeInput}
+              autoCapitalize="characters"
+              placeholder="Enter Gym Member Pass Code"
+              placeholderTextColor={COLORS.muted}
+              style={styles.input}
+            />
+            <TouchableOpacity style={styles.btn} onPress={() => redeemGymCode(true)}>
+              <Text style={{ color: "#032219", fontWeight: "800" }}>Claim</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-      </Modal>
+      </AppModalShell>
     </View>
   );
 };
@@ -2397,7 +2509,16 @@ const styles = StyleSheet.create({
   noticeBanner: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: COLORS.heroBorder },
   scroll: { paddingHorizontal: 16, paddingTop: 14, gap: 14 },
   card: { backgroundColor: COLORS.glassSurface, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: COLORS.glassBorder },
-  sheetCard: { backgroundColor: COLORS.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 18, paddingTop: 16, borderTopWidth: 1, borderColor: COLORS.glassBorder },
+  modalFieldLabel: { color: COLORS.muted, fontSize: 10, fontWeight: "800", letterSpacing: 0.7 },
+  modalSwitchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: COLORS.glassSurface, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, borderWidth: 1, borderColor: COLORS.glassBorder },
+  modalWarningBox: { backgroundColor: COLORS.roseSoft, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: "rgba(225, 29, 72, 0.32)" },
+  badgeEmblemBox: { width: 54, height: 54, borderRadius: 16, backgroundColor: COLORS.violetSoft, borderWidth: 1, borderColor: "rgba(139, 92, 246, 0.35)", alignItems: "center", justifyContent: "center" },
+  inboxEventRow: { backgroundColor: COLORS.glassSurface, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: COLORS.glassBorder, gap: 4, opacity: 0.72 },
+  inboxEventRowUnread: { borderColor: COLORS.heroBorder, backgroundColor: COLORS.cardElevated, opacity: 1 },
+  unreadDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: COLORS.sky },
+  inboxStatusBadge: { backgroundColor: COLORS.primarySoft, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: COLORS.heroBorder },
+  planOptionCard: { padding: 14, backgroundColor: COLORS.glassSurface, borderRadius: 14, borderWidth: 1.5, borderColor: COLORS.glassBorder, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 },
+  planOptionCardActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primarySoft },
   title: { color: COLORS.text, fontSize: 16, fontWeight: "800", marginBottom: 4 },
   muted: { color: COLORS.muted, fontSize: 12 },
   chip: { backgroundColor: COLORS.surface, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, minHeight: 38, justifyContent: "center", borderWidth: 1, borderColor: COLORS.glassBorder },

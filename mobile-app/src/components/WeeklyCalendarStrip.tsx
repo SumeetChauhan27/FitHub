@@ -1,6 +1,7 @@
 import React from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { COLORS, RADII, SPACING, TYPOGRAPHY } from "../theme/tokens";
+import { AnimatedProgressBar } from "./DesignSystem";
 import {
   CalendarDayVisualState,
   PlannedSessionSummary,
@@ -77,17 +78,12 @@ export function WeeklyCalendarStrip({
         </View>
       </View>
 
-      <View style={styles.progressTrack}>
-        <View
-          style={[
-            styles.progressFill,
-            {
-              width: `${progressPct}%`,
-              backgroundColor: perfectAchieved ? COLORS.emerald : COLORS.primary,
-            },
-          ]}
-        />
-      </View>
+      <AnimatedProgressBar
+        valuePct={progressPct}
+        color={perfectAchieved ? COLORS.emerald : COLORS.primary}
+        height={6}
+        label={`Weekly workout completion ${completedDays} of ${plannedDays}`}
+      />
 
       <View style={styles.daysRow}>
         {sessions.map((s) => {

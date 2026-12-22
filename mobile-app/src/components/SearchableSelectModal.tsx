@@ -12,7 +12,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { COLORS } from "../theme/tokens";
+import { COLORS, TOUCH } from "../theme/tokens";
 
 export interface SelectOptionItem {
   id: string;
@@ -87,6 +87,7 @@ export const SearchableSelectModal: React.FC<Props> = ({
             </Text>
             <TouchableOpacity
               onPress={handleClose}
+              hitSlop={TOUCH.a11yHitSlop}
               accessibilityRole="button"
               accessibilityLabel={`Close ${title}`}
               style={styles.closeBtn}
@@ -115,6 +116,7 @@ export const SearchableSelectModal: React.FC<Props> = ({
             {query.length > 0 && (
               <TouchableOpacity
                 onPress={() => setQuery("")}
+                hitSlop={TOUCH.a11yHitSlop}
                 accessibilityRole="button"
                 accessibilityLabel="Clear search"
                 style={styles.clearSearchBtn}

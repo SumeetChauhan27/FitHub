@@ -12,6 +12,7 @@ import { DietTypeCode } from "../types/fithub";
 import { formatHeightImperial, roundTo } from "../utils/units";
 import { CalorieMacroRingSvg } from "./CalorieMacroRingSvg";
 import { GlassPanel, SectionHeader } from "./DesignSystem";
+import { FoodDetailModal } from "./FoodDetailModal";
 import { FadeSlideIn, PressableScale } from "./MotionPrimitives";
 
 interface Props {
@@ -88,6 +89,7 @@ export const DietTab: React.FC<Props> = ({
   onAddWaterMl,
 }) => {
   const [portionGuideOpen, setPortionGuideOpen] = useState(false);
+  const [selectedFoodDetail, setSelectedFoodDetail] = useState<any | null>(null);
 
   const calBal = dash?.calorie_balance || {};
   const macros = calBal.macros || {};
@@ -181,9 +183,10 @@ export const DietTab: React.FC<Props> = ({
                 value={weightInput}
                 onChangeText={onChangeWeightInput}
                 keyboardType="decimal-pad"
+                accessibilityLabel={`Weight in ${weightUnit}`}
                 placeholder={`Weight ${weightUnit}`}
                 placeholderTextColor={COLORS.muted}
-                style={styles.textInput}
+                style={[styles.textInput, TYPOGRAPHY.numericStat]}
               />
             </View>
             <View style={styles.unitSegmented}>
@@ -192,6 +195,10 @@ export const DietTab: React.FC<Props> = ({
                 return (
                   <TouchableOpacity
                     key={unit}
+                    hitSlop={TOUCH.a11yHitSlop}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Use ${unit.toUpperCase()} unit`}
                     onPress={() => onToggleWeightUnit(unit)}
                     style={[styles.unitPill, active && styles.unitPillActive]}
                   >
@@ -229,12 +236,15 @@ export const DietTab: React.FC<Props> = ({
             <TextInput
               value={foodQuery}
               onChangeText={onChangeFoodQuery}
+              accessibilityLabel={translateText(appLanguage, "food_search_title")}
               placeholder="Search dosa, dal, roti, khichdi, paneer..."
               placeholderTextColor={COLORS.muted}
               style={[styles.textInput, { flex: 1 }]}
             />
             <TouchableOpacity
               style={styles.searchBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Search foods"
               onPress={() => onSearchFoods()}
               disabled={busyAction}
             >
@@ -244,6 +254,9 @@ export const DietTab: React.FC<Props> = ({
 
           <View style={styles.filtersRow}>
             <TouchableOpacity
+              hitSlop={TOUCH.a11yHitSlop}
+              accessibilityRole="button"
+              accessibilityState={{ selected: foodDietFilter }}
               onPress={onToggleFoodDietFilter}
               style={[styles.filterChip, foodDietFilter && styles.filterChipActive]}
             >
@@ -260,6 +273,10 @@ export const DietTab: React.FC<Props> = ({
                 return (
                   <TouchableOpacity
                     key={preset.label}
+                    hitSlop={TOUCH.a11yHitSlop}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Portion ${preset.label}`}
                     onPress={() => onSelectFoodMultiplier(preset.multiplier)}
                     style={[styles.multPill, active && styles.multPillActive]}
                   >
@@ -289,26 +306,39 @@ export const DietTab: React.FC<Props> = ({
               {foodResults.slice(0, 6).map((item: any, idx: number) => {
                 const isLast = idx === Math.min(foodResults.length, 6) - 1;
                 return (
-                  <View
+                  <TouchableOpacity
                     key={item.id}
+                    activeOpacity={0.82}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.name}, ${Math.round(Number(item.calories_kcal || 0) * foodMultiplier)} calories`}
+                    accessibilityHint="Opens nutrition breakdown and serving size controls"
+                    onPress={() => setSelectedFoodDetail(item)}
                     style={[styles.listRow, !isLast && styles.listRowBorder]}
                   >
+                    <View style={styles.kcalBadgeCol}>
+                      <Text style={[styles.kcalBadgeNum, TYPOGRAPHY.numericStat]}>
+                        {Math.round(Number(item.calories_kcal || 0) * foodMultiplier)}
+                      </Text>
+                      <Text style={styles.kcalBadgeUnit}>kcal</Text>
+                    </View>
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text style={styles.rowTitle}>{item.name}</Text>
                       <Text style={[TYPOGRAPHY.meta, TYPOGRAPHY.numericStat]}>
-                        {foodMultiplier}× {item.serving_label} ·{" "}
-                        {Math.round(Number(item.calories_kcal || 0) * foodMultiplier)} kcal · P{" "}
-                        {roundTo(Number(item.protein_g || 0) * foodMultiplier, 1)}g
+                        {foodMultiplier}× {item.serving_label} · P {roundTo(Number(item.protein_g || 0) * foodMultiplier, 1)}g · C{" "}
+                        {roundTo(Number(item.carbs_g || 0) * foodMultiplier, 1)}g
                       </Text>
                     </View>
                     <TouchableOpacity
                       style={styles.logItemBtn}
+                      hitSlop={TOUCH.a11yHitSlop}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Log ${item.name}`}
                       onPress={() => onLogFoodItem(item)}
                       disabled={busyAction}
                     >
                       <Text style={styles.logItemText}>+ Log</Text>
                     </TouchableOpacity>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
             </View>
@@ -399,8 +429,24 @@ export const DietTab: React.FC<Props> = ({
               {(dietPlan.meals || []).map((m: any, idx: number) => {
                 const isLast = idx === (dietPlan.meals || []).length - 1;
                 return (
-                  <View
+                  <TouchableOpacity
                     key={m.meal_slot}
+                    activeOpacity={0.82}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${m.meal_slot}: ${m.food_name}, ${m.calories_kcal} calories`}
+                    accessibilityHint="Opens macro details and portion multiplier"
+                    onPress={() =>
+                      setSelectedFoodDetail({
+                        name: m.food_name,
+                        meal_slot_hint: m.meal_slot,
+                        serving_label: "1 planned serving",
+                        calories_kcal: m.calories_kcal,
+                        protein_g: m.protein_g,
+                        carbs_g: m.carbs_g,
+                        fat_g: m.fat_g,
+                        meal_slot: m.meal_slot,
+                      })
+                    }
                     style={[styles.listRow, !isLast && styles.listRowBorder]}
                   >
                     <View style={{ flex: 1, gap: 2 }}>
@@ -415,12 +461,15 @@ export const DietTab: React.FC<Props> = ({
                     </View>
                     <TouchableOpacity
                       style={styles.logItemBtn}
+                      hitSlop={TOUCH.a11yHitSlop}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Log ${m.food_name}`}
                       onPress={() => onLogPlannedMeal(m)}
                       disabled={busyAction}
                     >
                       <Text style={styles.logItemText}>+ Log</Text>
                     </TouchableOpacity>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
             </View>
@@ -477,14 +526,54 @@ export const DietTab: React.FC<Props> = ({
           )}
 
           {todayMeals.length > 0 && (
-            <View style={styles.loggedTodayFooter}>
-              <Text style={[TYPOGRAPHY.meta, TYPOGRAPHY.numericStat]}>
-                Logged today: {todayMeals.length} meal(s)
+            <View style={styles.loggedTodayTimeline}>
+              <Text style={TYPOGRAPHY.microLabel}>
+                TODAY&apos;S LOGGED MEALS ({todayMeals.length})
               </Text>
+              <View style={{ gap: 6, marginTop: 4 }}>
+                {todayMeals.map((tm: any, idx: number) => (
+                  <View key={tm.id || idx} style={styles.timelineRow}>
+                    <View style={styles.timelineSlotBadge}>
+                      <Text style={styles.timelineSlotText}>
+                        {String(tm.meal_slot || "meal").toUpperCase()}
+                      </Text>
+                    </View>
+                    <Text style={[styles.timelineFoodName, { flex: 1 }]} numberOfLines={1}>
+                      {tm.food_name}
+                    </Text>
+                    <Text style={[TYPOGRAPHY.meta, TYPOGRAPHY.numericStat, { color: COLORS.emerald }]}>
+                      {Math.round(Number(tm.calories_kcal || 0))} kcal
+                    </Text>
+                  </View>
+                ))}
+              </View>
             </View>
           )}
         </GlassPanel>
       </FadeSlideIn>
+
+      <FoodDetailModal
+        visible={Boolean(selectedFoodDetail)}
+        food={selectedFoodDetail}
+        initialMultiplier={selectedFoodDetail?.id ? foodMultiplier : 1}
+        busy={busyAction}
+        onLogFood={(item, mult) => {
+          if (item.id) {
+            onSelectFoodMultiplier(mult);
+            onLogFoodItem({ ...item, _overrideMultiplier: mult });
+          } else {
+            onLogPlannedMeal({
+              meal_slot: item.meal_slot || "lunch",
+              food_name: item.name || item.food_name,
+              calories_kcal: Math.round(Number(item.calories_kcal || 0) * mult),
+              protein_g: roundTo(Number(item.protein_g || 0) * mult, 1),
+              carbs_g: roundTo(Number(item.carbs_g || 0) * mult, 1),
+              fat_g: roundTo(Number(item.fat_g || 0) * mult, 1),
+            });
+          }
+        }}
+        onClose={() => setSelectedFoodDetail(null)}
+      />
     </View>
   );
 };
@@ -775,10 +864,58 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "800",
   },
-  loggedTodayFooter: {
-    paddingTop: SPACING.sm,
+  loggedTodayTimeline: {
+    paddingTop: SPACING.md,
     borderTopWidth: 1,
     borderTopColor: COLORS.divider,
+    gap: 4,
+  },
+  timelineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    borderColor: COLORS.glassBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  timelineSlotBadge: {
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: RADII.xs,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  timelineSlotText: {
+    color: COLORS.sky,
+    fontSize: 9,
+    fontWeight: "800",
+  },
+  timelineFoodName: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  kcalBadgeCol: {
+    minWidth: 46,
+    alignItems: "center",
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    borderColor: COLORS.glassBorder,
+    paddingVertical: 5,
+    paddingHorizontal: 4,
+  },
+  kcalBadgeNum: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  kcalBadgeUnit: {
+    color: COLORS.muted,
+    fontSize: 9,
+    fontWeight: "700",
   },
   disabledOpacity: {
     opacity: 0.58,

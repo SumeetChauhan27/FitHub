@@ -1,12 +1,30 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  AccessibilityState,
   Animated,
+  AppState,
   Easing,
+  Insets,
   StyleProp,
   TouchableOpacity,
   ViewStyle,
 } from "react-native";
+
+export function useAppActive(): boolean {
+  const [active, setActive] = useState(AppState.currentState === "active");
+
+  useEffect(() => {
+    const sub = AppState.addEventListener?.("change", (nextState) => {
+      setActive(nextState === "active");
+    });
+    return () => {
+      sub?.remove?.();
+    };
+  }, []);
+
+  return active;
+}
 
 export function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false);
@@ -54,14 +72,14 @@ export const FadeSlideIn: React.FC<FadeSlideInProps> = ({
     const anim = Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: 280,
+        duration: 200,
         delay: delayMs,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(translateY, {
         toValue: 0,
-        duration: 280,
+        duration: 200,
         delay: delayMs,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
@@ -83,8 +101,11 @@ interface PressableScaleProps {
   onPress?: () => void;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
-  accessibilityRole?: "button" | "none";
+  accessibilityRole?: "button" | "tab" | "none";
   accessibilityLabel?: string;
+  accessibilityHint?: string;
+  accessibilityState?: AccessibilityState;
+  hitSlop?: Insets;
 }
 
 export const PressableScale: React.FC<PressableScaleProps> = ({
@@ -94,17 +115,20 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
   style,
   accessibilityRole = "button",
   accessibilityLabel,
+  accessibilityHint,
+  accessibilityState,
+  hitSlop,
 }) => {
   const reducedMotion = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
 
   const animateTo = (target: number) => {
     if (reducedMotion) return;
-    Animated.spring(scale, {
+    Animated.timing(scale, {
       toValue: target,
+      duration: 140,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
-      speed: 35,
-      bounciness: 4,
     }).start();
   };
 
@@ -116,8 +140,11 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
         onPress={onPress}
         onPressIn={() => animateTo(0.98)}
         onPressOut={() => animateTo(1)}
+        hitSlop={hitSlop}
         accessibilityRole={accessibilityRole}
         accessibilityLabel={accessibilityLabel}
+        accessibilityHint={accessibilityHint}
+        accessibilityState={{ disabled, ...accessibilityState }}
         style={style}
       >
         {children}

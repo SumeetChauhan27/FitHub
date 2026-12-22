@@ -4,6 +4,7 @@ import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from "r
 import { AppLanguage, translateText } from "../data/i18n";
 import { COLORS, RADII, SPACING, TOUCH, TYPOGRAPHY } from "../theme/tokens";
 import { CalorieMacroRingSvg } from "./CalorieMacroRingSvg";
+import { AnimatedProgressBar } from "./DesignSystem";
 import { FadeSlideIn, PressableScale, useReducedMotion } from "./MotionPrimitives";
 import { MuscleRecoverySvg } from "./MuscleRecoverySvg";
 import { WeeklyCalendarStrip } from "./WeeklyCalendarStrip";
@@ -283,17 +284,18 @@ export const TodayTab: React.FC<Props> = ({
                     {waterMl} / {waterTargetMl} ml
                   </Text>
                 </View>
-                <View style={styles.habitBarTrack}>
-                  <View
-                    style={[
-                      styles.habitBarFill,
-                      { width: `${waterPct}%`, backgroundColor: COLORS.sky },
-                    ]}
-                  />
-                </View>
+                <AnimatedProgressBar
+                  valuePct={waterPct}
+                  color={COLORS.sky}
+                  trackColor={COLORS.surface}
+                  height={5}
+                  label={`Water intake ${waterMl} of ${waterTargetMl} ml`}
+                />
               </View>
               <PressableScale
                 disabled={busyAction}
+                hitSlop={TOUCH.a11yHitSlop}
+                accessibilityLabel={`Add 250 ml water, current ${waterMl} ml`}
                 onPress={() => onAddHabitDelta({ water_delta_ml: 250 })}
                 style={styles.habitActionBtn}
               >
@@ -312,17 +314,18 @@ export const TodayTab: React.FC<Props> = ({
                     {stepsCount.toLocaleString()} steps
                   </Text>
                 </View>
-                <View style={styles.habitBarTrack}>
-                  <View
-                    style={[
-                      styles.habitBarFill,
-                      { width: `${stepsPct}%`, backgroundColor: COLORS.emerald },
-                    ]}
-                  />
-                </View>
+                <AnimatedProgressBar
+                  valuePct={stepsPct}
+                  color={COLORS.emerald}
+                  trackColor={COLORS.surface}
+                  height={5}
+                  label={`Steps count ${stepsCount}`}
+                />
               </View>
               <PressableScale
                 disabled={busyAction}
+                hitSlop={TOUCH.a11yHitSlop}
+                accessibilityLabel={`Add 1000 steps, current ${stepsCount} steps`}
                 onPress={() => onAddHabitDelta({ steps_delta: 1000 })}
                 style={styles.habitActionBtn}
               >
@@ -341,17 +344,18 @@ export const TodayTab: React.FC<Props> = ({
                     {mindfulMin} min
                   </Text>
                 </View>
-                <View style={styles.habitBarTrack}>
-                  <View
-                    style={[
-                      styles.habitBarFill,
-                      { width: `${mindfulPct}%`, backgroundColor: COLORS.violet },
-                    ]}
-                  />
-                </View>
+                <AnimatedProgressBar
+                  valuePct={mindfulPct}
+                  color={COLORS.violet}
+                  trackColor={COLORS.surface}
+                  height={5}
+                  label={`Breathwork ${mindfulMin} minutes`}
+                />
               </View>
               <PressableScale
                 disabled={busyAction}
+                hitSlop={TOUCH.a11yHitSlop}
+                accessibilityLabel={`Add 5 minutes breathwork, current ${mindfulMin} minutes`}
                 onPress={() => onAddHabitDelta({ mindful_minutes_delta: 5 })}
                 style={styles.habitActionBtn}
               >
@@ -378,15 +382,13 @@ export const TodayTab: React.FC<Props> = ({
                   ? `Day ${challengeDay} / ${challengeTotal}`
                   : "Not Started"}
               </Text>
-              <View style={styles.achieveTrack}>
-                <View
-                  style={[
-                    styles.achieveFill,
-                    { width: `${challengePct}%`, backgroundColor: COLORS.primary },
-                  ]}
-                />
-              </View>
-              <Text style={TYPOGRAPHY.meta} numberOfLines={1}>
+              <AnimatedProgressBar
+                valuePct={challengePct}
+                color={COLORS.primary}
+                trackColor={COLORS.surface}
+                height={5}
+              />
+              <Text style={TYPOGRAPHY.meta} numberOfLines={2}>
                 {challenge90?.enrolled
                   ? `${challenge90.qualified_days} qualified · ${challenge90.reward_display}`
                   : "Earn 30d Pro free"}
@@ -405,23 +407,18 @@ export const TodayTab: React.FC<Props> = ({
               <Text style={[styles.achieveHeadline, TYPOGRAPHY.numericStat]}>
                 {badgeEarned} / {badgeTotal}
               </Text>
-              <View style={styles.achieveTrack}>
-                <View
-                  style={[
-                    styles.achieveFill,
-                    {
-                      width: `${Math.min(100, Math.round((badgeEarned / Math.max(1, badgeTotal)) * 100))}%`,
-                      backgroundColor: COLORS.emerald,
-                    },
-                  ]}
-                />
-              </View>
+              <AnimatedProgressBar
+                valuePct={Math.min(100, Math.round((badgeEarned / Math.max(1, badgeTotal)) * 100))}
+                color={COLORS.emerald}
+                trackColor={COLORS.surface}
+                height={5}
+              />
               <Text
                 style={[
                   TYPOGRAPHY.meta,
                   unreadAlerts > 0 && { color: COLORS.sky, fontWeight: "700" },
                 ]}
-                numberOfLines={1}
+                numberOfLines={2}
               >
                 {unreadAlerts > 0 ? `${unreadAlerts} unread alert(s) ›` : "0 unread alerts"}
               </Text>
